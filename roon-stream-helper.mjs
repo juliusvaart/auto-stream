@@ -68,8 +68,15 @@ function getLocalIp() {
     return '127.0.0.1';
 }
 
-const localIp = getLocalIp();
-const artworkUrl = `http://${localIp}:${HTTP_PORT}/artwork.png`;
+// Looked up again at every session start: at boot the network may not be up yet,
+// and Roon must fetch the stream from an address it can reach.
+let localIp = getLocalIp();
+// Bumped when the cover changes, so Roon does not keep showing its cached image.
+let artworkVersion = 0;
+
+function artworkUrl() {
+    return `http://${localIp}:${HTTP_PORT}/artwork.png?v=${artworkVersion}`;
+}
 
 // Resolve a stored zone/output ID to an actual zone_id using the live zone list.
 function resolveZoneId(id) {
@@ -84,8 +91,10 @@ function resolveZoneId(id) {
 // Each HTTP connection gets its own fresh ffmpeg so Roon always receives a
 // complete FLAC header — required because Roon probes the URL before playback.
 const server = http.createServer((req, res) => {
-    if (req.url === '/stream') {
-        if (!state.arecord) {
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    if (pathname === '/stream') {
+        const source = state.arecord;
+        if (!source) {
             res.writeHead(503).end();
             return;
         }
@@ -101,21 +110,24 @@ const server = http.createServer((req, res) => {
         ]);
         state.ffmpegProcs.add(ff);
         ff.stderr.on('data', () => {});
+        // Writing to an ffmpeg that has just exited raises EPIPE; unhandled, it would crash the helper.
+        ff.stdin.on('error', () => {});
+        ff.on('error', (err) => { log(`ffmpeg failed: ${err.message}`); state.ffmpegProcs.delete(ff); res.end(); });
         ff.stdout.on('data', (chunk) => { if (!res.writableEnded) res.write(chunk); });
         ff.on('exit', (code) => { vlog(`ffmpeg exited (${code})`); state.ffmpegProcs.delete(ff); });
 
         // Wire arecord → this ffmpeg
-        state.arecord.stdout.on('data', onAudioData);
-        function onAudioData(chunk) { if (!ff.stdin.destroyed) ff.stdin.write(chunk); }
+        source.stdout.on('data', onAudioData);
+        function onAudioData(chunk) { if (ff.stdin.writable) ff.stdin.write(chunk); }
 
         log(`Roon connected (${state.ffmpegProcs.size} active)`);
         req.on('close', () => {
-            state.arecord?.stdout.removeListener('data', onAudioData);
+            source.stdout.removeListener('data', onAudioData);
             ff.stdin.end();
             ff.kill('SIGTERM');
             log(`Roon disconnected (${state.ffmpegProcs.size - 1} active)`);
         });
-    } else if (req.url === '/artwork.png') {
+    } else if (pathname === '/artwork.png') {
         if (state.artworkData) {
             res.writeHead(200, { 'Content-Type': state.artworkType, 'Content-Length': state.artworkData.length });
             res.end(state.artworkData);
@@ -146,13 +158,25 @@ function startAudio() {
 
     log(`Starting audio capture (${STREAM_DEV})`);
 
-    state.arecord = spawn('arecord', [
+    const proc = spawn('arecord', [
         '-D', STREAM_DEV, '-f', 'S16_LE', '-c', '2', '-r', '44100', '-t', 'raw',
         '--buffer-size=524288', '--period-size=131072',
     ]);
-    state.arecord.stderr.on('data', () => {});
-    state.arecord.stdout.on('data', onAudioForRecognition);
-    state.arecord.on('exit', (code) => { log(`arecord exited (${code})`); state.arecord = null; });
+    state.arecord = proc;
+    proc.stderr.on('data', (d) => vlog(`arecord: ${d.toString().trim()}`));
+    proc.stdout.on('data', onAudioForRecognition);
+    proc.on('error', (err) => log(`arecord failed: ${err.message}`));
+    proc.on('exit', (code) => {
+        // stopAudio() clears state.arecord before the exit arrives; only an unexpected
+        // exit of the current capture still finds itself there.
+        if (state.arecord !== proc) return;
+        log(`arecord exited unexpectedly (${code})`);
+        state.arecord = null;
+        if (state.session) {
+            state.session.end_session(() => {});
+            onSessionLost('capture stopped');
+        }
+    });
 }
 
 function stopAudio() {
@@ -176,6 +200,7 @@ async function recognizeSong() {
             '-f', 'wav', '-y', tmpFile,
         ]);
         ff.stderr.on('data', () => {});
+        ff.stdin.on('error', () => {});
         ff.on('exit', resolve);
         ff.on('error', resolve);
         ff.stdin.write(snapshot);
@@ -211,10 +236,14 @@ async function downloadArtwork(url) {
 }
 
 async function runRecognition() {
-    if (!state.shouldStream || !state.currentSessionId) return;
+    const sessionId = state.currentSessionId;
+    if (!state.shouldStream || !sessionId) return;
+    // The session may end while songrec or the download runs: then drop the result.
+    const stillCurrent = () => state.shouldStream && state.currentSessionId === sessionId;
 
     log('Running songrec...');
     const track = await recognizeSong();
+    if (!stillCurrent()) return;
 
     if (track) {
         const title = track.title || EXT_NAME;
@@ -224,17 +253,19 @@ async function runRecognition() {
         const coverUrl = track.images?.coverart;
         if (coverUrl) {
             const artwork = await downloadArtwork(coverUrl);
+            if (!stillCurrent()) return;
             if (artwork) {
                 state.artworkData = artwork.data;
                 state.artworkType = artwork.type;
+                artworkVersion++;
                 log(`Artwork updated (${state.artworkData.length} bytes)`);
             }
         }
 
         state.core?.services.RoonApiAudioInput.update_track_info({
-            session_id: state.currentSessionId,
+            session_id: sessionId,
             info: {
-                image_url: artworkUrl,
+                image_url: artworkUrl(),
                 one_line:   { line1: title },
                 two_line:   { line1: title, line2: artist },
                 three_line: { line1: title, line2: artist, line3: '' },
@@ -244,7 +275,7 @@ async function runRecognition() {
         vlog('Song not recognized');
     }
 
-    if (state.shouldStream && state.currentSessionId) {
+    if (stillCurrent()) {
         state.recognitionTimer = setTimeout(runRecognition, RECOGNITION_INTERVAL);
     }
 }
@@ -259,7 +290,22 @@ function stopRecognitionLoop() {
     clearTimeout(state.recognitionTimer);
     state.recognitionTimer = null;
     state.currentSessionId = null;
+    if (state.artworkData) artworkVersion++;
     state.artworkData = null;
+}
+
+// The Roon session is gone (ended by Roon, a playback error, or capture failure):
+// clean up and, while the record still plays, start a new one in 5s.
+function onSessionLost(reason) {
+    log(`Session ended (${reason})`);
+    stopRecognitionLoop();
+    state.session = null;
+    stopAudio();
+    clearTimeout(state.retryTimer);
+    if (state.shouldStream) {
+        log('Retrying in 5s');
+        state.retryTimer = setTimeout(startSession, 5000);
+    }
 }
 
 function startSession() {
@@ -279,13 +325,18 @@ function startSession() {
 
     startAudio();
 
+    localIp = getLocalIp();
     const streamUrl = `http://${localIp}:${HTTP_PORT}/stream`;
 
-    log(`Beginning session → zone ${resolvedZoneId}`);
+    log(`Beginning session → zone ${resolvedZoneId}, stream URL ${streamUrl}`);
+    if (localIp === '127.0.0.1') log('WARNING: no network address found — Roon cannot reach the stream');
 
-    state.session = state.core.services.RoonApiAudioInput.begin_session(
-        { zone_id: resolvedZoneId, display_name: EXT_NAME, icon_url: artworkUrl },
+    // Callbacks of an earlier session can still arrive after a new one has begun:
+    // they must not touch the new session.
+    const session = state.core.services.RoonApiAudioInput.begin_session(
+        { zone_id: resolvedZoneId, display_name: EXT_NAME, icon_url: artworkUrl() },
         (msg, body) => {
+            if (state.session !== session) return;
             if (msg === 'SessionBegan') {
                 state.core.services.RoonApiAudioInput.update_transport_controls({
                     session_id: body.session_id,
@@ -300,42 +351,32 @@ function startSession() {
                     info: {
                         is_seek_allowed: false,
                         is_pause_allowed: false,
-                        image_url: artworkUrl,
+                        image_url: artworkUrl(),
                         one_line:   { line1: EXT_NAME },
-                        two_line:   { line1: EXT_NAME, line2: 'Live' },
-                        three_line: { line1: EXT_NAME, line2: 'Live', line3: '' },
+                        two_line:   { line1: EXT_NAME, line2: EXT_LINE2 },
+                        three_line: { line1: EXT_NAME, line2: EXT_LINE2, line3: '' },
                     },
                 }, (msg) => {
+                    if (state.session !== session) return;
                     const event = msg?.name ?? msg;
                     vlog(`Playback event: ${event}`);
-                    if (['StoppedUser', 'EndedNaturally', 'MediaError', 'ZoneNotFound', 'ZoneLost'].includes(event)) {
-                        stopRecognitionLoop();
-                        state.session = null;
-                        stopAudio();
-                        if (event === 'StoppedUser') {
-                            log('Stopped by user — waiting for next silence/audio cycle');
-                            state.shouldStream = false;
-                        } else if (state.shouldStream) {
-                            log(`Session ended (${event}) — retrying in 5s`);
-                            state.retryTimer = setTimeout(startSession, 5000);
-                        }
+                    if (event === 'StoppedUser') {
+                        log('Stopped by user — waiting for next silence/audio cycle');
+                        state.shouldStream = false;
+                        onSessionLost(event);
+                    } else if (['EndedNaturally', 'MediaError', 'ZoneNotFound', 'ZoneLost'].includes(event)) {
+                        onSessionLost(event);
                     }
                 });
 
                 startRecognitionLoop(body.session_id);
                 log('Session active, playback started');
             } else if (['ZoneNotFound', 'ZoneLost', 'SessionEnded'].includes(msg)) {
-                log(`Session ended: ${msg}`);
-                stopRecognitionLoop();
-                state.session = null;
-                stopAudio();
-                if (state.shouldStream) {
-                    log(`Retrying in 5s`);
-                    state.retryTimer = setTimeout(startSession, 5000);
-                }
+                onSessionLost(msg);
             }
         }
     );
+    state.session = session;
 }
 
 function stopSession() {
@@ -399,8 +440,14 @@ const roon = new RoonApi({
         log(`Unpaired from: ${core.display_name}`);
         state.core = null;
         state.zones = [];
+        stopRecognitionLoop();
         state.session = null;
         stopAudio();
+        clearTimeout(state.retryTimer);
+        // The shell only signals on a change in level, so while the record still plays
+        // the session must come back on its own once the core pairs again.
+        state.pendingStart = state.shouldStream;
+        if (state.pendingStart) log('Will resume streaming when the core pairs again');
     },
 });
 

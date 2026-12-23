@@ -1,6 +1,8 @@
 #!/bin/bash
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# node-roon-api keeps its pairing and settings in config.json in the working directory.
+cd "$SCRIPT_DIR" || exit 1
 CONFIG_FILE="${CONFIG_FILE:-$SCRIPT_DIR/.env}"
 
 if [ ! -f "$CONFIG_FILE" ]; then
@@ -86,8 +88,9 @@ stop_stream() {
 }
 
 start_roon_helper() {
-    export STREAM_DEV HTTP_PORT ROON_EXTENSION_ID ROON_DISPLAY_NAME
-    (cd "$SCRIPT_DIR" && node roon-stream-helper.mjs) &
+    export STREAM_DEV HTTP_PORT ROON_EXTENSION_ID ROON_DISPLAY_NAME ROON_DISPLAY_LINE2 VERBOSE
+    # No subshell: $! must be node itself, or the USR1/USR2 signals miss it.
+    node roon-stream-helper.mjs &
     ROON_HELPER_PID=$!
     log "Started Roon helper (PID: $ROON_HELPER_PID)"
 }
@@ -128,6 +131,7 @@ while true; do
     if ! kill -0 "$ROON_HELPER_PID" 2>/dev/null; then
         log "WARNING: Roon helper died — restarting..."
         STREAM_ACTIVE=false
+        SILENCE_COUNT=0
         start_roon_helper
         sleep 2
     fi
