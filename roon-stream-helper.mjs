@@ -394,7 +394,7 @@ let svcSettings, svcStatus;
 const roon = new RoonApi({
     extension_id:    EXT_ID,
     display_name:    EXT_NAME,
-    display_version: '1.0.0',
+    display_version: '1.1.0',
     publisher:       'Julius van der Vaart',
     email:           'julius@vanderva.art',
     log_level:       'none',
