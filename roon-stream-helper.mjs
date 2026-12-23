@@ -59,23 +59,17 @@ function vlog(msg) {
     if (VERBOSE) log(msg);
 }
 
-function getLocalIp() {
-    for (const ifaces of Object.values(os.networkInterfaces())) {
-        for (const iface of ifaces) {
-            if (iface.family === 'IPv4' && !iface.internal) return iface.address;
-        }
-    }
-    return '127.0.0.1';
-}
-
-// Looked up again at every session start: at boot the network may not be up yet,
-// and Roon must fetch the stream from an address it can reach.
-let localIp = getLocalIp();
+// The host Roon fetches the stream from. A hostname, not an IP address: since
+// Roon Server 2.75 Roon refuses channel URLs that point at a local IP
+// ("[internetradio] refusing blocked channel URL"). The Roon Core must be able
+// to resolve it; set STREAM_HOST when <hostname>.local does not resolve there.
+const STREAM_HOST = process.env.STREAM_HOST || `${os.hostname()}.local`;
+const streamUrl = `http://${STREAM_HOST}:${HTTP_PORT}/stream`;
 // Bumped when the cover changes, so Roon does not keep showing its cached image.
 let artworkVersion = 0;
 
 function artworkUrl() {
-    return `http://${localIp}:${HTTP_PORT}/artwork.png?v=${artworkVersion}`;
+    return `http://${STREAM_HOST}:${HTTP_PORT}/artwork.png?v=${artworkVersion}`;
 }
 
 // Resolve a stored zone/output ID to an actual zone_id using the live zone list.
@@ -146,7 +140,7 @@ const server = http.createServer((req, res) => {
     }
 });
 
-server.listen(HTTP_PORT, () => log(`Stream server on http://${localIp}:${HTTP_PORT}`));
+server.listen(HTTP_PORT, () => log(`Stream server on port ${HTTP_PORT}, Roon fetches ${streamUrl}`));
 
 function onAudioForRecognition(chunk) {
     state.audioBuffer = Buffer.concat([state.audioBuffer, chunk]);
@@ -327,11 +321,7 @@ function startSession() {
 
     startAudio();
 
-    localIp = getLocalIp();
-    const streamUrl = `http://${localIp}:${HTTP_PORT}/stream`;
-
     log(`Beginning session → zone ${resolvedZoneId}, stream URL ${streamUrl}`);
-    if (localIp === '127.0.0.1') log('WARNING: no network address found — Roon cannot reach the stream');
 
     // Callbacks of an earlier session can still arrive after a new one has begun:
     // they must not touch the new session.

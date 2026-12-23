@@ -88,7 +88,7 @@ stop_stream() {
 }
 
 start_roon_helper() {
-    export STREAM_DEV HTTP_PORT ROON_EXTENSION_ID ROON_DISPLAY_NAME ROON_DISPLAY_LINE2 VERBOSE
+    export STREAM_DEV STREAM_HOST HTTP_PORT ROON_EXTENSION_ID ROON_DISPLAY_NAME ROON_DISPLAY_LINE2 VERBOSE
     # No subshell: $! must be node itself, or the USR1/USR2 signals miss it.
     node roon-stream-helper.mjs &
     ROON_HELPER_PID=$!

@@ -77,6 +77,9 @@ SILENCE_TIMEOUT=120    # seconds of silence before stopping the stream
 
 # Roon
 HTTP_PORT=4567
+# Host Roon fetches the stream from (default: <hostname>.local). Must be a name the
+# Roon Core can resolve, not an IP: Roon Server 2.75+ refuses local IP stream URLs.
+#STREAM_HOST=platenspeler.local
 ROON_EXTENSION_ID=com.recordplayer.autostream
 ROON_DISPLAY_NAME="Record player"
 
