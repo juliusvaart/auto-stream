@@ -14,7 +14,7 @@ Detects audio from a record player via ALSA, streams it to Roon via the AudioInp
 On the Pi, as root:
 
 ```bash
-git clone -b roon_connect_version https://github.com/juliusvaart/auto-airplay.git /root/auto-stream
+git clone https://github.com/juliusvaart/auto-airplay.git /root/auto-stream
 cd /root/auto-stream
 ./install.sh            # add --no-songrec to skip the long SongRec build
 ```
