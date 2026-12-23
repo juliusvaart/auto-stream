@@ -9,6 +9,24 @@ Detects audio from a record player via ALSA, streams it to Roon via the AudioInp
 3. When silence persists for `SILENCE_TIMEOUT` seconds it sends `SIGUSR2` to stop the session
 4. Every 30 seconds during playback, SongRec identifies the track and updates Roon's now-playing info (artist, title, cover art)
 
+## Quick install
+
+On the Pi, as root:
+
+```bash
+git clone -b roon_connect_version https://github.com/juliusvaart/auto-airplay.git /root/auto-stream
+cd /root/auto-stream
+./install.sh            # add --no-songrec to skip the long SongRec build
+```
+
+`install.sh` installs the packages, Node.js, SongRec and the Node dependencies, copies
+`asound.conf` to `/etc/asound.conf` (an existing one is backed up), sets the HiFiBerry PGA
+gain, creates `.env` from `.env.example` (an existing `.env` is kept; it asks for
+`STREAM_HOST`) and installs, enables and starts the systemd service. It is safe to run
+again. Then enable the extension in Roon (see the end of this README).
+
+The sections below describe the same steps by hand.
+
 ## System packages
 
 ```bash
@@ -111,6 +129,7 @@ journalctl -u auto-stream -f
 ├── .env                      # Runtime configuration (not in repo)
 ├── asound.conf               # Copy to /etc/asound.conf
 ├── auto-stream.service       # Copy to /etc/systemd/system/
+├── install.sh                # Installs everything below in one go
 ├── roon-connect-stream.sh    # Main shell loop (audio detection)
 ├── roon-stream-helper.mjs    # Node.js Roon + HTTP stream server
 ├── platenspeler.png          # Fallback artwork
