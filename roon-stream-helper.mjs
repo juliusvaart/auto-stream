@@ -93,8 +93,10 @@ function resolveZoneId(id) {
 const server = http.createServer((req, res) => {
     const pathname = new URL(req.url, 'http://localhost').pathname;
     if (pathname === '/stream') {
+        log(`HTTP ${req.method} ${req.url} from ${req.socket.remoteAddress}`);
         const source = state.arecord;
         if (!source) {
+            log('No capture running — answering 503');
             res.writeHead(503).end();
             return;
         }
@@ -356,10 +358,11 @@ function startSession() {
                         two_line:   { line1: EXT_NAME, line2: EXT_LINE2 },
                         three_line: { line1: EXT_NAME, line2: EXT_LINE2, line3: '' },
                     },
-                }, (msg) => {
+                }, (msg, playBody) => {
                     if (state.session !== session) return;
                     const event = msg?.name ?? msg;
-                    vlog(`Playback event: ${event}`);
+                    const detail = `Playback event: ${event} ${JSON.stringify(playBody ?? {})}`;
+                    if (event === 'Time') vlog(detail); else log(detail);
                     if (event === 'StoppedUser') {
                         log('Stopped by user — waiting for next silence/audio cycle');
                         state.shouldStream = false;
