@@ -143,7 +143,7 @@ fi
 # ── systemd service ───────────────────────────────────────────────────────────
 
 log "Installing auto-stream service..."
-chmod +x "$SCRIPT_DIR/roon-connect-stream.sh"
+chmod +x "$SCRIPT_DIR/roon-connect-stream.sh" "$SCRIPT_DIR/meter.sh"
 # The unit in the repo assumes /root/auto-stream; point it at this checkout.
 sed "s|/root/auto-stream|$SCRIPT_DIR|g" "$SCRIPT_DIR/auto-stream.service" > "$SERVICE_FILE"
 systemctl daemon-reload

@@ -107,6 +107,21 @@ ROON_DISPLAY_NAME="Record player"
 VERBOSE=false
 ```
 
+## Measuring the noise floor
+
+`meter.sh` shows the input level live, measured the same way as the main loop
+(1 second RMS on `MONITOR_DEV`), with `THRESHOLD` marked as `|` in the bar. It can run
+while the service runs.
+
+```bash
+cd /root/auto-stream
+./meter.sh
+```
+
+Lift the needle (or let the turntable run between tracks) and watch for a while, then stop
+with Ctrl-C. The summary shows min, max and average. Set `THRESHOLD` in `.env` a few dB above
+the max noise level, then `systemctl restart auto-stream`.
+
 ## Systemd service
 
 ```bash
@@ -131,6 +146,8 @@ journalctl -u auto-stream -f
 ├── auto-stream.service       # Copy to /etc/systemd/system/
 ├── install.sh                # Installs everything below in one go
 ├── roon-connect-stream.sh    # Main shell loop (audio detection)
+├── audio-level.sh            # Level measurement shared by the main loop and meter.sh
+├── meter.sh                  # Live level meter to choose THRESHOLD
 ├── roon-stream-helper.mjs    # Node.js Roon + HTTP stream server
 ├── platenspeler.png          # Fallback artwork
 └── package.json

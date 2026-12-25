@@ -40,33 +40,8 @@ vlog() {
     [ "${VERBOSE:-false}" = "true" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') - $1"
 }
 
-check_audio_level() {
-    arecord -D "$MONITOR_DEV" -f cd -d 1 /tmp/check.wav 2>/dev/null
-
-    if [ ! -f /tmp/check.wav ]; then
-        echo "-100"
-        return
-    fi
-
-    FILE_SIZE=$(stat -c%s /tmp/check.wav 2>/dev/null)
-    if [ "$FILE_SIZE" -lt 50000 ]; then
-        rm -f /tmp/check.wav
-        echo "-100"
-        return
-    fi
-
-    STATS=$(sox /tmp/check.wav -n stat 2>&1)
-    RMS=$(echo "$STATS" | grep "RMS.*amplitude" | awk '{print $3}')
-    rm -f /tmp/check.wav
-
-    if [ -z "$RMS" ] || [ "$(echo "$RMS > 0" | bc -l 2>/dev/null)" != "1" ]; then
-        echo "-100"
-        return
-    fi
-
-    DB=$(echo "20 * l($RMS) / l(10)" | bc -l 2>/dev/null)
-    printf "%.0f" "$DB" 2>/dev/null || echo "-100"
-}
+# shellcheck source=audio-level.sh
+. "$SCRIPT_DIR/audio-level.sh"
 
 start_stream() {
     if [ "$STREAM_ACTIVE" = "false" ]; then
@@ -102,7 +77,6 @@ cleanup() {
         kill "$ROON_HELPER_PID" 2>/dev/null
         wait "$ROON_HELPER_PID" 2>/dev/null
     fi
-    rm -f /tmp/check.wav
     exit 0
 }
 
@@ -124,7 +98,7 @@ start_roon_helper
 sleep 2
 
 log "Testing monitor device..."
-TEST_LEVEL=$(check_audio_level)
+TEST_LEVEL=$(check_audio_level "$MONITOR_DEV")
 log "Initial level: ${TEST_LEVEL}dB"
 
 while true; do
@@ -136,7 +110,7 @@ while true; do
         sleep 2
     fi
 
-    DB_INT=$(check_audio_level)
+    DB_INT=$(check_audio_level "$MONITOR_DEV")
 
     if [ "$STREAM_ACTIVE" = "true" ]; then
         vlog "Streaming - Level: ${DB_INT}dB"
