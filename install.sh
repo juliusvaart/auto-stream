@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs Platenspeler Auto-Stream on a Raspberry Pi (Debian / Raspberry Pi OS).
 # Run as root from the cloned repository:  ./install.sh
-# Safe to run again: existing .env is kept, an existing /etc/asound.conf is backed up.
+# Safe to run again: an existing .env is kept (except STREAM_HOST, which it asks for), an existing /etc/asound.conf is backed up.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -82,23 +82,56 @@ else
     warn "No 'PGA Gain' control on card 0 — skipping (not a HiFiBerry ADC, or the card is not configured)"
 fi
 
+# ── Network name ──────────────────────────────────────────────────────────────
+
+# The system host name is also what the Pi registers with the router (DHCP) and as .local.
+OLD_NAME="$(hostname -s)"
+echo -e "${CYAN}Name of this Pi on the network. Changing it changes the system host name.${NC}"
+PI_NAME="$(ask "Name" "$OLD_NAME")"
+[[ "$PI_NAME" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] \
+    || err "Invalid name '$PI_NAME' — use only letters, digits and hyphens"
+
+if [ "$PI_NAME" != "$OLD_NAME" ]; then
+    echo "$PI_NAME" > /etc/hostname
+    if grep -qE '^127\.0\.1\.1[[:space:]]' /etc/hosts; then
+        sed -i -E "s/^127\.0\.1\.1[[:space:]].*/127.0.1.1 $PI_NAME/" /etc/hosts
+    else
+        echo "127.0.1.1 $PI_NAME" >> /etc/hosts
+    fi
+    hostname "$PI_NAME"
+    systemctl try-restart avahi-daemon 2>/dev/null || true
+    log "Host name changed from $OLD_NAME to $PI_NAME"
+fi
+
 # ── .env ──────────────────────────────────────────────────────────────────────
 
 if [ -f "$ENV_FILE" ]; then
-    log "Keeping existing $ENV_FILE"
+    log "Keeping existing $ENV_FILE (only STREAM_HOST can change)"
 else
     log "Creating $ENV_FILE from .env.example..."
     cp "$SCRIPT_DIR/.env.example" "$ENV_FILE"
-
-    # Roon Server 2.75+ refuses stream URLs with a local IP, so Roon needs a name for
-    # this Pi. Roon in Docker usually cannot resolve .local; the router's name (.lan) works.
-    echo -e "${CYAN}Roon fetches the audio from this Pi by name, not by IP address.${NC}"
-    echo -e "${CYAN}Use a name the Roon Core can resolve. For Roon in Docker, check with:${NC}"
-    echo -e "${CYAN}  docker exec <roon-container> getent hosts $(hostname).lan${NC}"
-    STREAM_HOST="$(ask "Stream host name" "$(hostname).local")"
-    sed -i "s|^STREAM_HOST=.*|STREAM_HOST=$STREAM_HOST|" "$ENV_FILE"
-    log "STREAM_HOST set to $STREAM_HOST"
 fi
+
+# Propose the current value, moved along when the Pi was renamed.
+STREAM_HOST="$(sed -nE 's/^STREAM_HOST=([^[:space:]#]*).*/\1/p' "$ENV_FILE" | tail -n 1 | tr -d "\"'")"
+case "$STREAM_HOST" in
+    "") STREAM_HOST="$PI_NAME.local" ;;
+    "$OLD_NAME".*) STREAM_HOST="$PI_NAME.${STREAM_HOST#*.}" ;;
+esac
+
+# Roon Server 2.75+ refuses stream URLs with a local IP, so Roon needs a name for
+# this Pi. Roon in Docker usually cannot resolve .local; the router's name (.lan) works.
+echo -e "${CYAN}Roon fetches the audio from this Pi by name, not by IP address.${NC}"
+echo -e "${CYAN}Use a name the Roon Core can resolve. For Roon in Docker, check with:${NC}"
+echo -e "${CYAN}  docker exec <roon-container> getent hosts $PI_NAME.lan${NC}"
+STREAM_HOST="$(ask "Stream host name" "$STREAM_HOST")"
+[[ "$STREAM_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || err "Invalid stream host name '$STREAM_HOST'"
+if grep -q '^STREAM_HOST=' "$ENV_FILE"; then
+    sed -i -E "s/^STREAM_HOST=[^[:space:]#]*/STREAM_HOST=$STREAM_HOST/" "$ENV_FILE"
+else
+    echo "STREAM_HOST=$STREAM_HOST" >> "$ENV_FILE"
+fi
+log "STREAM_HOST set to $STREAM_HOST"
 
 # ── systemd service ───────────────────────────────────────────────────────────
 

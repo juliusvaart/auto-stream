@@ -20,9 +20,10 @@ cd /root/auto-stream
 
 `install.sh` installs the packages, Node.js and the Node dependencies, copies
 `asound.conf` to `/etc/asound.conf` (an existing one is backed up), sets the HiFiBerry PGA
-gain, creates `.env` from `.env.example` (an existing `.env` is kept; it asks for
-`STREAM_HOST`) and installs, enables and starts the systemd service. It is safe to run
-again. Then enable the extension in Roon (see the end of this README).
+gain, asks for the Pi's name on the network and for `STREAM_HOST`, creates `.env` from
+`.env.example` (in an existing `.env` only `STREAM_HOST` can change) and installs, enables and
+starts the systemd service. It is safe to run again, for example to change the name: a new name
+becomes the system host name, and is proposed for `STREAM_HOST` too. Then enable the extension in Roon (see the end of this README).
 
 The sections below describe the same steps by hand.
 
