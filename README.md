@@ -40,6 +40,8 @@ Open `http://<address of the Pi>/` on a phone or computer to change the settings
 - name, second line and artwork in Roon
 - silence timeout, check interval, `STREAM_HOST`, verbose logging, and the log
 
+The page follows the light or dark mode of the device.
+
 Changes are saved in `.env`. A new name, second line or `STREAM_HOST` interrupts a running stream
 for a few seconds; the other settings do not. A stream that was stopped by hand starts again with
 the next record after a silence.
