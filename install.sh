@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs Platenspeler Auto-Stream on a Raspberry Pi (Debian / Raspberry Pi OS).
-# Run as root from the cloned repository:  ./install.sh [--no-songrec]
+# Run as root from the cloned repository:  ./install.sh
 # Safe to run again: existing .env is kept, an existing /etc/asound.conf is backed up.
 set -euo pipefail
 
@@ -20,21 +20,8 @@ log()  { echo -e "${GREEN}[install]${NC} $1"; }
 warn() { echo -e "${YELLOW}[warn]${NC} $1"; }
 err()  { echo -e "${RED}[error]${NC} $1" >&2; exit 1; }
 
-INSTALL_SONGREC=true
-for arg in "$@"; do
-    case "$arg" in
-        --no-songrec) INSTALL_SONGREC=false ;;
-        -h|--help)
-            echo "Usage: $0 [--no-songrec]"
-            echo "  --no-songrec  skip building SongRec (no track recognition; saves a long build)"
-            exit 0 ;;
-        *) err "Unknown option: $arg (see --help)" ;;
-    esac
-done
-
-# The service runs as root and finds songrec in /root/.cargo/bin, so build it as root.
-[ "$(id -u)" -eq 0 ] || err "Must be run as root — log in as root first"
-[ -n "${SUDO_USER:-}" ] && err "Must be run as root directly, not via sudo (cargo would install into the wrong home)"
+# Installs packages, /etc/asound.conf and a systemd service.
+[ "$(id -u)" -eq 0 ] || err "Must be run as root"
 command -v apt-get >/dev/null || err "apt-get not found — this script is for Debian / Raspberry Pi OS"
 
 # Interactive questions only when someone is at the terminal; otherwise take the defaults.
@@ -63,33 +50,6 @@ else
     log "Installing Node.js $NODESOURCE_MAJOR (NodeSource)..."
     curl -fsSL "https://deb.nodesource.com/setup_${NODESOURCE_MAJOR}.x" | bash -
     apt-get install -y nodejs
-fi
-
-# ── SongRec (track recognition) ───────────────────────────────────────────────
-
-CARGO_BIN="$HOME/.cargo/bin"
-if ! $INSTALL_SONGREC; then
-    warn "Skipping SongRec — tracks will show as \"Record player\" without title or cover"
-elif [ -x "$CARGO_BIN/songrec" ]; then
-    log "SongRec already installed"
-else
-    log "Installing SongRec build dependencies..."
-    apt-get install -y libasound2-dev gcc build-essential libc6-dev pkg-config \
-        libglib2.0-dev libsoup-3.0-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
-
-    if ! command -v rustup >/dev/null && [ ! -x "$CARGO_BIN/rustup" ]; then
-        if apt-cache show rustup >/dev/null 2>&1; then
-            apt-get install -y rustup
-        else
-            log "Installing rustup (rustup.rs)..."
-            curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-        fi
-    fi
-    export PATH="$CARGO_BIN:$PATH"
-    rustup default stable
-
-    log "Building SongRec (this takes a long time on a Pi)..."
-    cargo install songrec --no-default-features -F ffmpeg
 fi
 
 # ── Node dependencies ─────────────────────────────────────────────────────────

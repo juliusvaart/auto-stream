@@ -1,13 +1,12 @@
 # Platenspeler Auto-Stream
 
-Detects audio from a record player via ALSA, streams it to Roon via the AudioInput API, and uses SongRec (Shazam) to identify tracks and update now-playing metadata automatically.
+Detects audio from a record player via ALSA and streams it to Roon via the AudioInput API.
 
 ## How it works
 
 1. `roon-connect-stream.sh` monitors the audio level on the ALSA monitor device
 2. When audio is detected above threshold it sends `SIGUSR1` to `roon-stream-helper.mjs`, which starts a Roon AudioInput session and begins streaming
 3. When silence persists for `SILENCE_TIMEOUT` seconds it sends `SIGUSR2` to stop the session
-4. Every 30 seconds during playback, SongRec identifies the track and updates Roon's now-playing info (artist, title, cover art)
 
 ## Quick install
 
@@ -16,10 +15,10 @@ On the Pi, as root:
 ```bash
 git clone https://github.com/juliusvaart/auto-airplay.git /root/auto-stream
 cd /root/auto-stream
-./install.sh            # add --no-songrec to skip the long SongRec build
+./install.sh
 ```
 
-`install.sh` installs the packages, Node.js, SongRec and the Node dependencies, copies
+`install.sh` installs the packages, Node.js and the Node dependencies, copies
 `asound.conf` to `/etc/asound.conf` (an existing one is backed up), sets the HiFiBerry PGA
 gain, creates `.env` from `.env.example` (an existing `.env` is kept; it asks for
 `STREAM_HOST`) and installs, enables and starts the systemd service. It is safe to run
@@ -32,15 +31,6 @@ The sections below describe the same steps by hand.
 ```bash
 # Audio capture and processing
 sudo apt install -y alsa-utils sox ffmpeg bc
-
-# SongRec (Shazam-based song recognition)
-apt install rustup libasound2-dev gcc build-essential libc6-dev pkg-config libglib2.0-dev libsoup-3.0-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev -y
-rustup default stable
-cargo install songrec --no-default-features -F ffmpeg
-
-# Add Cargo to PATH
-echo 'export PATH="$HOME/.cargo/bin:$PATH"' | tee -a ~/.profile ~/.bashrc
-source ~/.bashrc
 
 # Node.js (v18+ required)
 curl -fsSL https://deb.nodesource.com/setup_20.x | sudo bash -
@@ -103,7 +93,7 @@ STREAM_HOST=platenspeler.lan
 ROON_EXTENSION_ID=com.recordplayer.autostream
 ROON_DISPLAY_NAME="Record player"
 
-# Logging (set to true to see per-tick level readings and recognition polling)
+# Logging (set to true to see per-tick level readings)
 VERBOSE=false
 ```
 
@@ -149,7 +139,7 @@ journalctl -u auto-stream -f
 ├── audio-level.sh            # Level measurement shared by the main loop and meter.sh
 ├── meter.sh                  # Live level meter to choose THRESHOLD
 ├── roon-stream-helper.mjs    # Node.js Roon + HTTP stream server
-├── platenspeler.png          # Fallback artwork
+├── platenspeler.png          # Artwork shown in Roon
 └── package.json
 ```
 
