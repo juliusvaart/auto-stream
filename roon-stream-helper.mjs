@@ -67,7 +67,8 @@ function vlog(msg) {
 // Roon Server 2.75 Roon refuses channel URLs that point at a local IP
 // ("[internetradio] refusing blocked channel URL"). The Roon Core must be able
 // to resolve it; set STREAM_HOST when <hostname>.local does not resolve there.
-const STREAM_HOST = process.env.STREAM_HOST || `${os.hostname()}.local`;
+const DEFAULT_STREAM_HOST = `${os.hostname()}.local`;
+const STREAM_HOST = process.env.STREAM_HOST || DEFAULT_STREAM_HOST;
 const streamUrl = `http://${STREAM_HOST}:${HTTP_PORT}/stream`;
 
 function artworkFile() {
@@ -176,6 +177,7 @@ const webUi = createWebUi({
     ...players,
     onChange: onSettingsChanged,
     streamHost: STREAM_HOST,
+    defaultStreamHost: DEFAULT_STREAM_HOST,
     artwork: {
         info: () => ({ custom: fs.existsSync(CUSTOM_ARTWORK_PATH), version: artworkVersion() }),
         save(data) {

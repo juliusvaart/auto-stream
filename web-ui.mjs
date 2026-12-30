@@ -200,7 +200,7 @@ async function setGain(value, log) {
  * requestStart () => false when the supervising shell cannot be reached
  * restart      () => void, ends this process; the shell starts it again
  */
-export function createWebUi({ env, streamHost, artwork, airplay, bluetooth, getStatus, onChange, setZone, stopStream, reload, requestStart, restart, log }) {
+export function createWebUi({ env, streamHost, defaultStreamHost, artwork, airplay, bluetooth, getStatus, onChange, setZone, stopStream, reload, requestStart, restart, log }) {
     const meter = createMeter(env.MONITOR_DEV, log);
     const clients = new Set();
     let eventTimer = null;
@@ -285,7 +285,7 @@ export function createWebUi({ env, streamHost, artwork, airplay, bluetooth, getS
             res.end(page);
         },
         'GET /api/settings': async (req, res) => {
-            sendJson(res, 200, { settings: currentSettings(env), gain: await readGain(), artwork: artwork.info() });
+            sendJson(res, 200, { settings: currentSettings(env), defaultStreamHost, gain: await readGain(), artwork: artwork.info() });
         },
         'POST /api/settings': changeSettings,
         'GET /api/events': openEvents,

@@ -286,7 +286,7 @@ pre {
                 <div class="field">
                     <label for="STREAM_HOST">Stream host name</label>
                     <input type="text" id="STREAM_HOST" name="STREAM_HOST" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" inputmode="url">
-                    <p class="hint">Roon fetches the audio from this name. It must be a name that the Roon Core can resolve, not an IP address. Leave it empty to use the default .local name.</p>
+                    <p class="hint">Roon fetches the audio from this name. Leave it empty unless Roon cannot find it. Roon in Docker usually needs the name your router gives this Pi, such as platenspeler.lan. An IP address does not work.</p>
                     <p class="error" id="STREAM_HOST-error" hidden></p>
                 </div>
                 <div class="field">
@@ -439,6 +439,7 @@ function showArtwork({ custom, version }) {
 async function load() {
     try {
         const data = await api('GET', '/api/settings');
+        $('STREAM_HOST').placeholder = data.defaultStreamHost;
         showSettings(data.settings);
         showGain(data.gain);
         showArtwork(data.artwork);
