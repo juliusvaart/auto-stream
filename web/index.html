@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Record player</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23222'/><circle cx='16' cy='16' r='5' fill='%23d9482b'/><circle cx='16' cy='16' r='1.5' fill='%23fff'/></svg>">
+<style>
+:root {
+    --bg: #f4f5f5;
+    --surface: #ffffff;
+    --text: #17191a;
+    --muted: #5a6164;
+    --line: #d5d9da;
+    --control: #858d90;
+    --track: #e3e6e7;
+    --quiet: #8b9396;
+    --live: #1d7f4e;
+    --error: #b3261e;
+    --thumb: 28px;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #131516;
+        --surface: #1d2021;
+        --text: #eef0f0;
+        --muted: #a2aaad;
+        --line: #33383a;
+        --control: #737b7e;
+        --track: #2c3032;
+        --quiet: #7f888b;
+        --live: #4cc38a;
+        --error: #ff9d94;
+    }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.45 system-ui, sans-serif;
+}
+main {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: calc(20px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) calc(120px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
+h1, h2, p { margin: 0; }
+h1 { font-size: 28px; line-height: 1.2; font-weight: 650; overflow-wrap: anywhere; }
+h2 { font-size: 19px; line-height: 1.3; font-weight: 650; }
+section, details { border-top: 1px solid var(--line); padding: 24px 0; }
+.status { display: flex; align-items: center; justify-content: space-between; gap: 16px; border: 0; padding-top: 0; }
+.status > div { min-width: 0; }
+.muted { color: var(--muted); }
+#detail { margin-top: 4px; }
+.hint { color: var(--muted); font-size: 15px; margin-top: 6px; }
+.error { color: var(--error); font-size: 15px; margin-top: 6px; }
+.row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.between { justify-content: space-between; }
+.field { margin-top: 20px; }
+.field > label, .label { display: block; font-weight: 550; }
+output { font-variant-numeric: tabular-nums; }
+
+button, .button {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 48px; padding: 0 20px;
+    border: 1px solid var(--control); border-radius: 10px;
+    background: var(--surface); color: var(--text);
+    font: inherit; font-weight: 550; cursor: pointer; white-space: nowrap;
+    touch-action: manipulation;
+}
+button.primary { background: var(--text); border-color: var(--text); color: var(--bg); }
+button:disabled { opacity: .5; cursor: default; }
+@media (hover: hover) {
+    button:not(:disabled):hover, .button:hover { border-color: var(--text); }
+    button.primary:not(:disabled):hover { opacity: .88; }
+}
+:focus-visible, input:focus-visible + .button { outline: 3px solid var(--live); outline-offset: 2px; }
+
+input[type=text], input[type=number], select {
+    width: 100%; min-height: 48px; margin-top: 6px; padding: 0 12px;
+    border: 1px solid var(--control); border-radius: 10px;
+    background: var(--surface); color: var(--text); font: inherit;
+}
+[aria-invalid=true] { border-color: var(--error) !important; }
+.unit { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.unit input { width: 120px; margin-top: 0; }
+.field > .check { display: flex; align-items: center; gap: 12px; min-height: 48px; font-weight: 550; }
+.check input { width: 24px; height: 24px; margin: 0; accent-color: var(--live); flex: none; }
+
+/* The bar is inset by half a slider thumb, so the thumb sits exactly below its level. */
+.level { font-size: 44px; line-height: 1.1; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 12px; }
+.bar { position: relative; height: 32px; margin: 14px calc(var(--thumb) / 2) 0; background: var(--track); border-radius: 4px; }
+.fill { position: absolute; inset: 0; border-radius: 4px; background: var(--quiet); clip-path: inset(0 100% 0 0); transition: clip-path .2s linear; }
+.above .fill { background: var(--live); }
+.marker { position: absolute; top: -4px; bottom: -14px; width: 2px; margin-left: -1px; background: var(--text); }
+
+input[type=range] { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--control); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--control); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: var(--thumb); height: var(--thumb); margin-top: -12px; border: 0; border-radius: 50%; background: var(--text); }
+input[type=range]::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 0; border-radius: 50%; background: var(--text); }
+
+.artwork { width: 88px; height: 88px; object-fit: cover; border-radius: 6px; background: var(--track); flex: none; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+summary { min-height: 32px; font-size: 19px; font-weight: 650; cursor: pointer; }
+pre {
+    margin: 12px 0; padding: 12px; max-height: 60vh; overflow: auto;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+    font: 13px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+.dock {
+    position: fixed; inset: auto 0 0; z-index: 1;
+    background: var(--surface); border-top: 1px solid var(--line);
+    padding: 12px max(20px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
+.dock > div { max-width: 520px; margin: 0 auto; }
+.dock .row { margin-top: 10px; flex-wrap: nowrap; }
+.dock .row > * { flex: 1; }
+@media (prefers-reduced-motion: reduce) { .fill { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+    <section class="status">
+        <div role="status">
+            <h1 id="state">Connecting…</h1>
+            <p id="detail" class="muted"></p>
+        </div>
+        <button id="toggle" type="button" class="primary" disabled>Start</button>
+    </section>
+
+    <form id="form" novalidate>
+        <section id="meter">
+            <h2>Level</h2>
+            <p class="level" id="level">–</p>
+            <p class="muted" id="level-text">Waiting for the first measurement</p>
+            <div class="bar" aria-hidden="true"><div class="fill" id="fill"></div><div class="marker" id="marker"></div></div>
+            <input type="range" id="THRESHOLD" name="THRESHOLD" min="-80" max="0" step="1" aria-describedby="THRESHOLD-hint">
+            <div class="row between">
+                <label for="THRESHOLD" class="label">Threshold</label>
+                <output id="threshold-value" for="THRESHOLD"></output>
+            </div>
+            <p class="hint" id="THRESHOLD-hint">A louder level counts as music and starts the stream.</p>
+            <p class="error" id="THRESHOLD-error" hidden></p>
+            <div class="field">
+                <button type="button" id="measure">Measure silence</button>
+                <p class="hint" id="measure-text" role="status">Lift the needle and leave the turntable running. Measuring takes 10 seconds and suggests a threshold.</p>
+            </div>
+        </section>
+
+        <section id="gain-section" hidden>
+            <div class="row between">
+                <h2><label for="gain">Input gain</label></h2>
+                <output id="gain-value" for="gain"></output>
+            </div>
+            <input type="range" id="gain" step="1" aria-describedby="gain-hint">
+            <p class="hint" id="gain-hint">Applies at once. Lower it if loud passages distort. Check the threshold again after a change.</p>
+        </section>
+
+        <section>
+            <h2>Roon</h2>
+            <div class="field">
+                <label for="zone">Zone</label>
+                <select id="zone" disabled></select>
+            </div>
+            <div class="field">
+                <label for="ROON_DISPLAY_NAME">Name</label>
+                <input type="text" id="ROON_DISPLAY_NAME" name="ROON_DISPLAY_NAME" maxlength="60" placeholder="Record player" autocomplete="off">
+                <p class="error" id="ROON_DISPLAY_NAME-error" hidden></p>
+            </div>
+            <div class="field">
+                <label for="ROON_DISPLAY_LINE2">Second line</label>
+                <input type="text" id="ROON_DISPLAY_LINE2" name="ROON_DISPLAY_LINE2" maxlength="60" placeholder="Streaming live" autocomplete="off">
+                <p class="error" id="ROON_DISPLAY_LINE2-error" hidden></p>
+            </div>
+            <div class="field">
+                <span class="label">Artwork</span>
+                <div class="row" style="margin-top: 6px">
+                    <img id="artwork" class="artwork" alt="Artwork shown in Roon">
+                    <div class="row">
+                        <input type="file" id="artwork-file" class="visually-hidden" accept="image/*">
+                        <label for="artwork-file" class="button">Choose photo</label>
+                        <button type="button" id="artwork-reset" hidden>Use default</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section>
+            <h2>Detection</h2>
+            <div class="field">
+                <label for="SILENCE_TIMEOUT">Stop after silence</label>
+                <div class="unit"><input type="number" inputmode="numeric" id="SILENCE_TIMEOUT" name="SILENCE_TIMEOUT" min="5" max="3600"> seconds</div>
+                <p class="hint">Long enough to turn the record over.</p>
+                <p class="error" id="SILENCE_TIMEOUT-error" hidden></p>
+            </div>
+            <div class="field">
+                <label for="CHECK_INTERVAL">Check the level every</label>
+                <div class="unit"><input type="number" inputmode="numeric" id="CHECK_INTERVAL" name="CHECK_INTERVAL" min="1" max="60"> seconds</div>
+                <p class="hint">Shorter starts the stream sooner.</p>
+                <p class="error" id="CHECK_INTERVAL-error" hidden></p>
+            </div>
+        </section>
+
+        <details id="advanced">
+            <summary>Advanced</summary>
+            <div class="field">
+                <label for="STREAM_HOST">Stream host name</label>
+                <input type="text" id="STREAM_HOST" name="STREAM_HOST" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" inputmode="url">
+                <p class="hint">Roon fetches the audio from this name. It must be a name that the Roon Core can resolve, not an IP address. Leave it empty to use the default .local name.</p>
+                <p class="error" id="STREAM_HOST-error" hidden></p>
+            </div>
+            <div class="field">
+                <label class="check"><input type="checkbox" id="VERBOSE" name="VERBOSE"> Log every level check</label>
+                <p class="error" id="VERBOSE-error" hidden></p>
+            </div>
+        </details>
+    </form>
+
+    <details id="log-section">
+        <summary>Log</summary>
+        <pre id="log" tabindex="0" aria-label="Log">Loading…</pre>
+        <button type="button" id="log-refresh">Refresh</button>
+    </details>
+</main>
+
+<div class="dock" id="dock" hidden>
+    <div>
+        <p id="message" role="status"></p>
+        <div class="row" id="save-row">
+            <button type="button" id="discard">Discard</button>
+            <button type="submit" form="form" id="save" class="primary">Save</button>
+        </div>
+    </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const form = $('form');
+const KEYS = ['THRESHOLD', 'SILENCE_TIMEOUT', 'CHECK_INTERVAL', 'ROON_DISPLAY_NAME', 'ROON_DISPLAY_LINE2', 'STREAM_HOST', 'VERBOSE'];
+const formatNumber = (n) => String(n).replace('-', '−');
+const formatDb = (db) => `${formatNumber(db)} dB`;
+const RESTART_KEYS = ['ROON_DISPLAY_NAME', 'ROON_DISPLAY_LINE2', 'STREAM_HOST'];
+
+let saved = null;   // form values as last loaded from the server
+let status = null;  // last status event, null while disconnected
+let level = null;
+let busy = false;   // saving
+let notice = '';    // message in the dock
+let noticeTimer;
+
+async function api(method, path, body, type = 'application/json') {
+    let res;
+    try {
+        res = await fetch(path, {
+            method,
+            headers: body === undefined ? {} : { 'Content-Type': type },
+            body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
+        });
+    } catch {
+        throw new Error('The record player did not answer. Try again.');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Try again.'), { fields: data.fields });
+    return data;
+}
+
+// ── Dock: messages and unsaved changes ──
+
+function setNotice(text, seconds) {
+    clearTimeout(noticeTimer);
+    notice = text;
+    if (seconds) noticeTimer = setTimeout(() => setNotice(''), seconds * 1000);
+    renderDock();
+}
+
+function read(key) {
+    return key === 'VERBOSE' ? $(key).checked : $(key).value;
+}
+
+function write(key, value) {
+    if (key === 'VERBOSE') $(key).checked = value;
+    else $(key).value = value;
+}
+
+function changedKeys() {
+    return saved ? KEYS.filter(key => read(key) !== saved[key]) : [];
+}
+
+function renderDock() {
+    const changed = changedKeys();
+    const interrupts = status?.wanted && changed.some(key => RESTART_KEYS.includes(key));
+    $('message').textContent = notice || (interrupts ? 'Saving interrupts the stream for a few seconds.' : changed.length ? 'You have unsaved changes.' : '');
+    $('save-row').hidden = !changed.length;
+    $('dock').hidden = !changed.length && !notice;
+    $('save').disabled = $('discard').disabled = busy;
+    $('save').textContent = busy ? 'Saving…' : 'Save';
+}
+
+// ── Settings ──
+
+function toFormValues(settings) {
+    const values = { ...settings, VERBOSE: settings.VERBOSE === 'true' };
+    // The slider cannot show a value outside its range.
+    const threshold = Number(settings.THRESHOLD);
+    values.THRESHOLD = String(Math.min(0, Math.max(-80, Number.isFinite(threshold) ? threshold : -40)));
+    return values;
+}
+
+// Takes over the server's values, but keeps what the user is editing.
+function showSettings(settings) {
+    const editing = changedKeys();
+    saved = toFormValues(settings);
+    for (const key of KEYS) if (!editing.includes(key)) write(key, saved[key]);
+    renderLevel();
+    renderDock();
+}
+
+function showError(key, message) {
+    $(`${key}-error`).textContent = message ?? '';
+    $(`${key}-error`).hidden = !message;
+    if (message) $(key).setAttribute('aria-invalid', 'true');
+    else $(key).removeAttribute('aria-invalid');
+}
+
+function showErrors(fields = {}) {
+    for (const key of KEYS) showError(key, fields[key]);
+    const first = KEYS.find(key => fields[key]);
+    if (!first) return;
+    if ($('advanced').contains($(first))) $('advanced').open = true;
+    $(first).focus();
+}
+
+function showGain(gain) {
+    $('gain-section').hidden = !gain;
+    if (!gain) return;
+    $('gain').min = gain.min;
+    $('gain').max = gain.max;
+    $('gain').value = gain.value;
+    $('gain-value').textContent = formatNumber(gain.value) + (gain.db === null ? '' : ` (${formatDb(gain.db)})`);
+}
+
+function showArtwork({ custom, version }) {
+    $('artwork').src = `/artwork.png?v=${version}`;
+    $('artwork-reset').hidden = !custom;
+}
+
+async function load() {
+    try {
+        const data = await api('GET', '/api/settings');
+        showSettings(data.settings);
+        showGain(data.gain);
+        showArtwork(data.artwork);
+    } catch (err) {
+        setNotice(err.message, 6);
+    }
+}
+
+form.addEventListener('input', (event) => {
+    if (KEYS.includes(event.target.id)) showError(event.target.id, '');
+    renderLevel();
+    renderDock();
+});
+
+form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const changed = changedKeys();
+    if (!changed.length || busy) return;
+    busy = true;
+    showErrors();
+    setNotice('');
+    try {
+        const { settings, applied, restarting } = await api('POST', '/api/settings', Object.fromEntries(changed.map(key => [key, read(key)])));
+        for (const key of changed) saved[key] = read(key);
+        showSettings(settings);
+        setNotice(!applied ? 'Saved. Restart the auto-stream service to apply the changes.'
+            : restarting ? 'Saved. Reconnecting to Roon…' : 'Saved.', applied ? 4 : 10);
+    } catch (err) {
+        showErrors(err.fields);
+        setNotice(err.message, 6);
+    } finally {
+        busy = false;
+        renderDock();
+    }
+});
+
+$('discard').addEventListener('click', () => {
+    for (const key of KEYS) write(key, saved[key]);
+    showErrors();
+    setNotice('');
+    renderLevel();
+});
+
+// ── Status ──
+
+function describe(s) {
+    if (!s) return ['No connection', 'Trying to reach the record player…'];
+    if (!s.core) return ['Waiting for Roon', 'In Roon, open Settings → Extensions and enable the extension.'];
+    const zone = s.zones.find(z => z.id === s.zone)?.name;
+    if (s.streaming) return ['Streaming', zone ? `To ${zone}` : ''];
+    if (s.wanted && !s.hasZone) return ['Choose a zone', 'Streaming starts as soon as you choose a Roon zone below.'];
+    if (s.wanted && !zone) return ['Zone not available', 'Turn it on, or choose another zone below.'];
+    if (s.wanted) return ['Connecting…', `To ${zone}`];
+    if (s.stoppedByUser) return ['Stopped', 'After a silence, the next record starts the stream again.'];
+    if (!s.hasZone) return ['Choose a zone', 'Choose the Roon zone to stream to below.'];
+    return ['Listening', 'The stream starts when a record plays.'];
+}
+
+function setText(element, text) {
+    // Unchanged text must not be announced again.
+    if (element.textContent !== text) element.textContent = text;
+}
+
+function renderStatus() {
+    const [title, detail] = describe(status);
+    setText($('state'), title);
+    setText($('detail'), detail);
+    $('toggle').textContent = status?.wanted ? 'Stop' : 'Start';
+    $('toggle').disabled = !status || (!status.core && !status.wanted);
+
+    const zones = status?.zones ?? [];
+    const options = zones.map(z => new Option(z.name, z.id, false, z.id === status.zone));
+    if (!status?.zone) {
+        const text = !status?.core ? 'Not connected to Roon' : status.hasZone ? 'Saved zone is not available' : 'Choose a zone';
+        const placeholder = new Option(text, '', true, true);
+        placeholder.disabled = true;
+        options.unshift(placeholder);
+    }
+    const key = JSON.stringify(options.map(o => [o.text, o.value, o.selected]));
+    // Rebuilding closes an open list on some phones: only do it when something changed.
+    if ($('zone').dataset.key !== key) {
+        $('zone').replaceChildren(...options);
+        $('zone').dataset.key = key;
+    }
+    $('zone').disabled = !zones.length;
+    renderDock();
+}
+
+$('toggle').addEventListener('click', async () => {
+    $('toggle').disabled = true;
+    try { await api('POST', '/api/stream', { action: status?.wanted ? 'stop' : 'start' }); }
+    catch (err) { setNotice(err.message, 6); }
+    // The button follows the status event; enable it again when none comes.
+    setTimeout(renderStatus, 1500);
+});
+
+$('zone').addEventListener('change', async (event) => {
+    event.stopPropagation();
+    try { await api('POST', '/api/zone', { id: $('zone').value }); }
+    catch (err) {
+        setNotice(err.message, 6);
+        $('zone').dataset.key = '';
+        renderStatus();
+    }
+});
+
+// ── Level ──
+
+const percent = (db) => Math.min(100, Math.max(0, (db + 80) / 80 * 100));
+
+function renderLevel() {
+    const threshold = Number($('THRESHOLD').value);
+    const above = level !== null && level > threshold;
+    $('meter').classList.toggle('above', above);
+    $('level').textContent = level === null ? '–' : formatDb(level);
+    $('level-text').textContent = !status ? 'Waiting for the first measurement'
+        : level === null ? 'No signal from the sound card'
+        : above ? 'Above the threshold: music' : 'Below the threshold: silence';
+    $('fill').style.clipPath = `inset(0 ${100 - (level === null ? 0 : percent(level))}% 0 0)`;
+    $('marker').style.left = `${percent(threshold)}%`;
+    $('threshold-value').textContent = formatDb(threshold);
+    $('THRESHOLD').setAttribute('aria-valuetext', formatDb(threshold));
+}
+
+let measuring = null;
+
+$('measure').addEventListener('click', () => {
+    // Skip the first second: a level covers the second before it.
+    measuring = { from: Date.now() + 1000, until: Date.now() + 11000, max: null };
+    $('measure').disabled = true;
+    $('measure-text').textContent = 'Measuring. Keep the needle lifted.';
+});
+
+function finishMeasuring() {
+    const { max } = measuring;
+    measuring = null;
+    $('measure').disabled = false;
+    if (max === null) {
+        $('measure-text').textContent = 'There was no signal to measure. Check that the turntable is connected.';
+        return;
+    }
+    // The same margin as meter.sh.
+    const suggestion = Math.min(0, Math.max(-80, max + 6));
+    $('THRESHOLD').value = suggestion;
+    $('measure-text').textContent = `The loudest silence was ${formatDb(max)}. The threshold is now ${formatDb(suggestion)}. Save to use it.`;
+    renderDock();
+}
+
+setInterval(() => {
+    if (!measuring) return;
+    if (Date.now() > measuring.until) { finishMeasuring(); renderLevel(); }
+}, 250);
+
+// ── Gain and artwork ──
+
+$('gain').addEventListener('input', (event) => {
+    event.stopPropagation();
+    $('gain-value').textContent = formatNumber($('gain').value);
+});
+
+$('gain').addEventListener('change', async () => {
+    try { showGain((await api('POST', '/api/gain', { value: Number($('gain').value) })).gain); }
+    catch (err) { await load(); setNotice(err.message, 6); }
+});
+
+// Phones take photos of many megabytes, some in formats Roon cannot show.
+async function toJpeg(file) {
+    const url = URL.createObjectURL(file);
+    try {
+        const image = new Image();
+        image.src = url;
+        try { await image.decode(); }
+        catch { throw new Error('This file cannot be opened as an image. Choose another one.'); }
+        const scale = Math.min(1, 1000 / Math.max(image.naturalWidth, image.naturalHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+        if (!blob) throw new Error('This image could not be converted. Choose another one.');
+        return blob;
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+$('artwork-file').addEventListener('change', async () => {
+    const [file] = $('artwork-file').files;
+    if (!file) return;
+    setNotice('Uploading photo…');
+    try {
+        showArtwork((await api('PUT', '/api/artwork', await toJpeg(file), 'image/jpeg')).artwork);
+        setNotice('Artwork changed.', 4);
+    } catch (err) {
+        setNotice(err.message, 6);
+    }
+    $('artwork-file').value = '';
+});
+
+$('artwork-reset').addEventListener('click', async () => {
+    try { showArtwork((await api('DELETE', '/api/artwork')).artwork); }
+    catch (err) { setNotice(err.message, 6); }
+});
+
+// ── Log ──
+
+async function loadLog() {
+    try {
+        $('log').textContent = (await api('GET', '/api/log')).log || 'The log is empty.';
+        $('log').scrollTop = $('log').scrollHeight;
+    } catch (err) {
+        $('log').textContent = err.message;
+    }
+}
+$('log-section').addEventListener('toggle', () => { if ($('log-section').open) loadLog(); });
+$('log-refresh').addEventListener('click', loadLog);
+
+// ── Live events, only while the page is visible ──
+
+let events = null;
+let reconnectTimer;
+
+function disconnect() {
+    clearTimeout(reconnectTimer);
+    events?.close();
+    events = null;
+}
+
+function connect() {
+    disconnect();
+    events = new EventSource('/api/events');
+    events.addEventListener('open', load);
+    events.addEventListener('status', (event) => { status = JSON.parse(event.data); renderStatus(); });
+    events.addEventListener('level', (event) => {
+        level = JSON.parse(event.data);
+        if (measuring && level !== null && Date.now() >= measuring.from) measuring.max = Math.max(measuring.max ?? -100, level);
+        renderLevel();
+    });
+    events.addEventListener('error', () => {
+        status = level = null;
+        renderStatus();
+        renderLevel();
+        // The browser reconnects by itself, except after an error response.
+        if (events?.readyState === EventSource.CLOSED) reconnectTimer = setTimeout(connect, 2000);
+    });
+}
+
+document.addEventListener('visibilitychange', () => document.hidden ? disconnect() : connect());
+renderLevel();
+connect();
+</script>
+</body>
+</html>

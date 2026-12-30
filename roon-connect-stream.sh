@@ -28,6 +28,9 @@ for var in "${required_vars[@]}"; do
     fi
 done
 
+# For the web interface in the helper: where to save settings, and whom to signal.
+export CONFIG_FILE SUPERVISOR_PID=$$
+
 STREAM_ACTIVE=false
 SILENCE_COUNT=0
 ROON_HELPER_PID=""
@@ -62,7 +65,30 @@ stop_stream() {
     fi
 }
 
+# SIGHUP: the web interface saved new settings.
+reload_config() {
+    # shellcheck disable=SC1090
+    . "$CONFIG_FILE"
+    log "Settings reloaded (threshold ${THRESHOLD}dB, check every ${CHECK_INTERVAL}s, stop after ${SILENCE_TIMEOUT}s)"
+}
+
+# SIGUSR1: start requested in the web interface. The stream may have been stopped by hand
+# while STREAM_ACTIVE is still true, so always signal the helper.
+manual_start() {
+    log "Start requested in the web interface"
+    STREAM_ACTIVE=false
+    start_stream
+}
+
+# Sleeps until the next check, but returns at once on a signal or when the helper exits.
+wait_for_next_check() {
+    kill -0 "$ROON_HELPER_PID" 2>/dev/null || return
+    sleep "$CHECK_INTERVAL" &
+    wait -n $! "$ROON_HELPER_PID"
+}
+
 start_roon_helper() {
+    export MONITOR_DEV THRESHOLD CHECK_INTERVAL SILENCE_TIMEOUT
     export STREAM_DEV STREAM_HOST HTTP_PORT ROON_EXTENSION_ID ROON_DISPLAY_NAME ROON_DISPLAY_LINE2 VERBOSE
     # No subshell: $! must be node itself, or the USR1/USR2 signals miss it.
     node roon-stream-helper.mjs &
@@ -81,6 +107,8 @@ cleanup() {
 }
 
 trap cleanup SIGTERM SIGINT EXIT
+trap reload_config SIGHUP
+trap manual_start SIGUSR1
 
 log "=========================================="
 log "Platenspeler Roon Connect Auto-Stream"
@@ -89,6 +117,7 @@ log "Source: $STREAM_DEV"
 log "Monitor: $MONITOR_DEV (dsnoop)"
 log "HTTP port: ${HTTP_PORT:-4567}"
 log "Roon extension: ${ROON_DISPLAY_NAME:-Platenspeler Auto-Stream}"
+log "Web interface: http://$(hostname):${HTTP_PORT:-4567}/"
 log "Threshold: ${THRESHOLD}dB"
 log "Check interval: ${CHECK_INTERVAL}s"
 log "Stop after: ${SILENCE_TIMEOUT}s silence"
@@ -141,5 +170,5 @@ while true; do
         SILENCE_COUNT=0
     fi
 
-    sleep $CHECK_INTERVAL
+    wait_for_next_check
 done

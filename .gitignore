@@ -1,2 +1,6 @@
 .env
 .claude
+.DS_Store
+node_modules
+config.json
+artwork.custom

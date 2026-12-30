@@ -27,6 +27,27 @@ becomes the system host name, and is proposed for `STREAM_HOST` too. Then enable
 
 The sections below describe the same steps by hand.
 
+## Web interface
+
+Open `http://<address of the Pi>:4567/` on a phone or computer to change the settings without SSH:
+
+- status, and starting or stopping the stream by hand
+- live input level, the threshold, and measuring the noise floor
+- input gain (HiFiBerry PGA)
+- Roon zone, name, second line and artwork
+- silence timeout, check interval, `STREAM_HOST`, verbose logging, and the log
+
+Changes are saved in `.env`. A new name, second line or `STREAM_HOST` interrupts a running stream
+for a few seconds; the other settings do not. A stream that was stopped by hand starts again with
+the next record after a silence.
+
+There is no password: everyone on the local network can change these settings. Do not expose port
+4567 to the internet. The page opens by IP address, by the Pi's own host name (also with `.local`)
+and by the name in `STREAM_HOST`; other names are refused, so that other websites cannot reach it.
+
+`STREAM_DEV`, `MONITOR_DEV`, `HTTP_PORT` and `ROON_EXTENSION_ID` can only be changed in `.env`,
+followed by `systemctl restart auto-stream`.
+
 ## System packages
 
 ```bash
@@ -149,7 +170,12 @@ journalctl -u auto-stream -f
 ├── meter.sh                  # Live level meter to choose THRESHOLD
 ├── roon-stream-helper.mjs    # Node.js Roon + HTTP stream server
 ├── dhcp-name.mjs            # Keeps the Pi's name known to the router
-├── platenspeler.png          # Artwork shown in Roon
+├── web-ui.mjs                # Web interface: page, API, live level
+├── settings.mjs              # Validates settings and writes .env
+├── web/index.html            # The page itself
+├── platenspeler.png          # Default artwork shown in Roon
+├── artwork.custom            # Uploaded artwork (not in repo)
+├── test/                     # Run with: npm test
 └── package.json
 ```
 

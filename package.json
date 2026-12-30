@@ -3,6 +3,9 @@
   "version": "1.1.0",
   "type": "module",
   "private": true,
+  "scripts": {
+    "test": "node --test"
+  },
   "dependencies": {
     "node-roon-api": "github:roonlabs/node-roon-api",
     "node-roon-api-audioinput": "github:roonlabs/node-roon-api-audioinput",

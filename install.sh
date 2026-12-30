@@ -144,6 +144,8 @@ systemctl enable auto-stream
 systemctl restart auto-stream
 sleep 2
 
+HTTP_PORT="$(sed -nE 's/^HTTP_PORT=([^[:space:]#]*).*/\1/p' "$ENV_FILE" | tail -n 1 | tr -d "\"'")"
+
 # ── Done ──────────────────────────────────────────────────────────────────────
 
 echo ""
@@ -152,9 +154,10 @@ log "Install complete"
 echo "══════════════════════════════════════════"
 echo ""
 echo "  auto-stream: $(systemctl is-active auto-stream || true)"
+echo "  settings:    http://$(hostname -I | awk '{print $1}'):${HTTP_PORT:-4567}/"
 echo "  config:      $ENV_FILE"
 echo "  logs:        journalctl -u auto-stream -f"
 echo ""
 echo "  Next: in Roon open Settings → Extensions, enable the extension"
-echo "  and choose the zone to stream to."
+echo "  and choose the zone to stream to, there or on the settings page."
 echo ""

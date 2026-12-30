@@ -18,6 +18,7 @@ import RoonApiStatus from 'node-roon-api-status';
 import RoonApiAudioInput from 'node-roon-api-audioinput';
 import RoonApiTransport from 'node-roon-api-transport';
 import { keepNameRegistered } from './dhcp-name.mjs';
+import { createWebUi } from './web-ui.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -27,6 +28,9 @@ const EXT_ID = process.env.ROON_EXTENSION_ID || 'com.recordplayer.autostream';
 const EXT_NAME = process.env.ROON_DISPLAY_NAME || 'Record player';
 const EXT_LINE2 = process.env.ROON_DISPLAY_LINE2 || 'Streaming live';
 const ARTWORK_PATH = path.join(__dirname, 'platenspeler.png');
+const CUSTOM_ARTWORK_PATH = path.join(__dirname, 'artwork.custom'); // uploaded in the web interface
+// Set by roon-connect-stream.sh: its process ID, to signal it from the web interface.
+const SUPERVISOR_PID = parseInt(process.env.SUPERVISOR_PID, 10) || null;
 
 const state = {
     core: null,
@@ -37,10 +41,9 @@ const state = {
     zones: [],      // live zone list from subscribe_zones
     pendingStart: false,
     shouldStream: false,  // true between SIGUSR1 and SIGUSR2
+    stoppedByUser: false, // stopped by hand while the record may still play
     retryTimer: null,
 };
-
-const VERBOSE = process.env.VERBOSE === 'true';
 
 function log(msg) {
     const ts = new Date().toISOString().replace('T', ' ').replace(/\.\d+Z$/, '');
@@ -48,7 +51,7 @@ function log(msg) {
 }
 
 function vlog(msg) {
-    if (VERBOSE) log(msg);
+    if (process.env.VERBOSE === 'true') log(msg); // can change while running
 }
 
 // The host Roon fetches the stream from. A hostname, not an IP address: since
@@ -57,7 +60,35 @@ function vlog(msg) {
 // to resolve it; set STREAM_HOST when <hostname>.local does not resolve there.
 const STREAM_HOST = process.env.STREAM_HOST || `${os.hostname()}.local`;
 const streamUrl = `http://${STREAM_HOST}:${HTTP_PORT}/stream`;
-const artworkUrl = `http://${STREAM_HOST}:${HTTP_PORT}/artwork.png`;
+
+function artworkFile() {
+    return fs.existsSync(CUSTOM_ARTWORK_PATH) ? CUSTOM_ARTWORK_PATH : ARTWORK_PATH;
+}
+
+// Changes with the image, so Roon does not keep showing its cached one.
+function artworkVersion() {
+    return Math.round(fs.statSync(artworkFile(), { throwIfNoEntry: false })?.mtimeMs ?? 0);
+}
+
+function artworkUrl() {
+    return `http://${STREAM_HOST}:${HTTP_PORT}/artwork.png?v=${artworkVersion()}`;
+}
+
+// The MIME type by content, or null when it is not an image Roon can show.
+function imageType(data) {
+    if (data.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return 'image/jpeg';
+    if (data.subarray(0, 8).equals(Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'))) return 'image/png';
+    return null;
+}
+
+function trackInfo() {
+    return {
+        image_url: artworkUrl(),
+        one_line:   { line1: EXT_NAME },
+        two_line:   { line1: EXT_NAME, line2: EXT_LINE2 },
+        three_line: { line1: EXT_NAME, line2: EXT_LINE2, line3: '' },
+    };
+}
 
 // Resolve a stored zone/output ID to an actual zone_id using the live zone list.
 function resolveZoneId(id) {
@@ -72,7 +103,8 @@ function resolveZoneId(id) {
 // Each HTTP connection gets its own fresh ffmpeg so Roon always receives a
 // complete FLAC header — required because Roon probes the URL before playback.
 const server = http.createServer((req, res) => {
-    const pathname = new URL(req.url, 'http://localhost').pathname;
+    const pathname = req.url.split('?')[0];
+    if (webUi.handle(req, res, pathname)) return;
     if (pathname === '/stream') {
         log(`HTTP ${req.method} ${req.url} from ${req.socket.remoteAddress}`);
         const source = state.arecord;
@@ -111,21 +143,79 @@ const server = http.createServer((req, res) => {
             log(`Roon disconnected (${state.ffmpegProcs.size - 1} active)`);
         });
     } else if (pathname === '/artwork.png') {
-        if (fs.existsSync(ARTWORK_PATH)) {
-            const stat = fs.statSync(ARTWORK_PATH);
-            vlog(`Artwork requested (${stat.size} bytes)`);
-            res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': stat.size });
-            fs.createReadStream(ARTWORK_PATH).pipe(res);
-        } else {
-            res.writeHead(404).end();
-        }
+        let data;
+        try { data = fs.readFileSync(artworkFile()); }
+        catch { res.writeHead(404).end(); return; }
+        vlog(`Artwork requested (${data.length} bytes)`);
+        res.writeHead(200, { 'Content-Type': imageType(data) ?? 'application/octet-stream', 'Content-Length': data.length });
+        res.end(data);
     } else {
         res.writeHead(404).end();
     }
 });
 
+const webUi = createWebUi({
+    env: process.env,
+    streamHost: STREAM_HOST,
+    artwork: {
+        info: () => ({ custom: fs.existsSync(CUSTOM_ARTWORK_PATH), version: artworkVersion() }),
+        save(data) {
+            if (!imageType(data)) return false;
+            fs.writeFileSync(`${CUSTOM_ARTWORK_PATH}.tmp`, data);
+            fs.renameSync(`${CUSTOM_ARTWORK_PATH}.tmp`, CUSTOM_ARTWORK_PATH);
+            onArtworkChanged();
+            return true;
+        },
+        reset() {
+            fs.rmSync(CUSTOM_ARTWORK_PATH, { force: true });
+            onArtworkChanged();
+        },
+    },
+    getStatus: () => ({
+        core: state.core?.display_name ?? null,
+        // An output ID stays valid when Roon groups or ungroups zones.
+        zones: state.zones.filter(z => z.outputs?.length).map(z => ({ id: z.outputs[0].output_id, name: z.display_name })),
+        zone: state.zones.find(z => z.zone_id === resolveZoneId(state.zoneId))?.outputs?.[0]?.output_id ?? null,
+        hasZone: !!state.zoneId,
+        wanted: state.shouldStream,
+        streaming: !!state.session?.session_id,
+        stoppedByUser: state.stoppedByUser,
+    }),
+    setZone(outputId) {
+        const zone = state.zones.find(z => z.outputs?.some(o => o.output_id === outputId));
+        if (!zone) return false;
+        const values = { ...roon.load_config('settings'), zone: { output_id: outputId, name: zone.display_name } };
+        setZone(values);
+        svcSettings.update_settings(settingsSchema(values));
+        return true;
+    },
+    stopStream() {
+        log('Stopped in the web interface — waiting for next silence/audio cycle');
+        stopStreaming();
+        state.stoppedByUser = true;
+    },
+    // The shell starts the stream, so that it also stops it after silence.
+    requestStart: () => signalSupervisor('SIGUSR1'),
+    reload: () => signalSupervisor('SIGHUP'),
+    restart: () => shutdown('Restarting to apply settings'),
+    log,
+});
+
 server.listen(HTTP_PORT, () => log(`Stream server on port ${HTTP_PORT}, Roon fetches ${streamUrl}`));
 keepNameRegistered(STREAM_HOST, log);
+
+function signalSupervisor(signal) {
+    if (!SUPERVISOR_PID) return false;
+    try { return process.kill(SUPERVISOR_PID, signal); }
+    catch (err) { log(`Cannot signal the main script: ${err.message}`); return false; }
+}
+
+function onArtworkChanged() {
+    log('Artwork changed');
+    if (!state.core || !state.session?.session_id) return;
+    state.core.services.RoonApiAudioInput.update_track_info(
+        { session_id: state.session.session_id, info: trackInfo() }, () => {});
+}
 
 function startAudio() {
     if (state.arecord) return;
@@ -197,9 +287,13 @@ function startSession() {
     // Callbacks of an earlier session can still arrive after a new one has begun:
     // they must not touch the new session.
     const session = state.core.services.RoonApiAudioInput.begin_session(
-        { zone_id: resolvedZoneId, display_name: EXT_NAME, icon_url: artworkUrl },
+        { zone_id: resolvedZoneId, display_name: EXT_NAME, icon_url: artworkUrl() },
         (msg, body) => {
-            if (state.session !== session) return;
+            if (state.session !== session) {
+                // Stopped before Roon confirmed the session: it could not be ended until now.
+                if (msg === 'SessionBegan') session.end_session(() => {});
+                return;
+            }
             if (msg === 'SessionBegan') {
                 state.core.services.RoonApiAudioInput.update_transport_controls({
                     session_id: body.session_id,
@@ -214,10 +308,7 @@ function startSession() {
                     info: {
                         is_seek_allowed: false,
                         is_pause_allowed: false,
-                        image_url: artworkUrl,
-                        one_line:   { line1: EXT_NAME },
-                        two_line:   { line1: EXT_NAME, line2: EXT_LINE2 },
-                        three_line: { line1: EXT_NAME, line2: EXT_LINE2, line3: '' },
+                        ...trackInfo(),
                     },
                 }, (msg, playBody) => {
                     if (state.session !== session) return;
@@ -227,6 +318,7 @@ function startSession() {
                     if (event === 'StoppedUser') {
                         log('Stopped by user — waiting for next silence/audio cycle');
                         state.shouldStream = false;
+                        state.stoppedByUser = true;
                         onSessionLost(event);
                     } else if (['EndedNaturally', 'MediaError', 'ZoneNotFound', 'ZoneLost'].includes(event)) {
                         onSessionLost(event);
@@ -251,10 +343,42 @@ function stopSession() {
     stopAudio();
 }
 
-process.on('SIGUSR1', () => { log('SIGUSR1 → start'); state.shouldStream = true; startSession(); });
-process.on('SIGUSR2', () => { log('SIGUSR2 → stop'); state.shouldStream = false; state.pendingStart = false; clearTimeout(state.retryTimer); stopSession(); });
-process.on('SIGTERM', () => { log('SIGTERM → cleanup'); stopSession(); server.close(); process.exit(0); });
-process.on('SIGINT', () => { log('SIGINT → cleanup'); stopSession(); server.close(); process.exit(0); });
+function stopStreaming() {
+    state.shouldStream = false;
+    state.stoppedByUser = false;
+    state.pendingStart = false;
+    clearTimeout(state.retryTimer);
+    stopSession();
+}
+
+function shutdown(reason) {
+    log(reason);
+    stopSession();
+    server.close();
+    process.exit(0);
+}
+
+// values: the settings as Roon stores them, { zone: { output_id, name } }.
+function setZone(values) {
+    roon.save_config('settings', values);
+    const previous = resolveZoneId(state.zoneId);
+    const z = values.zone;
+    log(`Zone object: ${JSON.stringify(z)}`);
+    state.zoneId = z?.zone_id ?? z?.output_id ?? z;
+    log(`Zone set: ${state.zoneId}`);
+    // Move a running stream along, or start one that was waiting for a zone.
+    if (state.shouldStream && resolveZoneId(state.zoneId) !== previous) {
+        clearTimeout(state.retryTimer);
+        state.pendingStart = false;
+        stopSession();
+        startSession();
+    }
+}
+
+process.on('SIGUSR1', () => { log('SIGUSR1 → start'); state.shouldStream = true; state.stoppedByUser = false; startSession(); });
+process.on('SIGUSR2', () => { log('SIGUSR2 → stop'); stopStreaming(); });
+process.on('SIGTERM', () => shutdown('SIGTERM → cleanup'));
+process.on('SIGINT', () => shutdown('SIGINT → cleanup'));
 process.on('uncaughtException', (err) => { log(`CRASH uncaughtException: ${err.stack}`); stopSession(); process.exit(1); });
 process.on('unhandledRejection', (reason) => { log(`CRASH unhandledRejection: ${reason}`); stopSession(); process.exit(1); });
 
@@ -329,11 +453,7 @@ svcSettings = new RoonApiSettings(roon, {
         const layout = settingsSchema(settings.values);
         req.send_complete(layout.has_error ? 'NotValid' : 'Success', { settings: layout });
         if (!isDryRun && !layout.has_error) {
-            roon.save_config('settings', settings.values);
-            const z = settings.values.zone;
-            log(`Zone object: ${JSON.stringify(z)}`);
-            state.zoneId = z?.zone_id ?? z?.output_id ?? z;
-            log(`Zone set: ${state.zoneId}`);
+            setZone(settings.values);
         }
     },
 });
