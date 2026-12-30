@@ -26,24 +26,40 @@ function hostname(value) {
     return host;
 }
 
+const oneOf = (...options) => (value) => {
+    if (!options.includes(value)) throw new Error(`Choose one of: ${options.join(', ')}.`);
+    return value;
+};
+
+const matching = (pattern) => (value) => {
+    if (typeof value !== 'string' || !pattern.test(value)) throw new Error('Choose a speaker from the list.');
+    return value;
+};
+
 function boolean(value) {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');
     return String(value);
 }
 
 // restart: the helper only reads the setting at startup.
+// initial: used when the setting is missing from .env or empty.
 const FIELDS = {
     THRESHOLD:          { parse: integer(-100, 0) },
     CHECK_INTERVAL:     { parse: integer(1, 60) },
     SILENCE_TIMEOUT:    { parse: integer(5, 3600) },
     VERBOSE:            { parse: boolean },
+    OUTPUT:             { parse: oneOf('roon', 'airplay', 'bluetooth'), initial: 'roon' },
+    AIRPLAY_OUTPUT:     { parse: matching(/^\d{1,20}$/) }, // OwnTone's ID of the speaker
+    AIRPLAY_VOLUME:     { parse: integer(0, 100), initial: '40' },
+    BLUETOOTH_DEVICE:   { parse: matching(/^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/) },
+    BLUETOOTH_VOLUME:   { parse: integer(0, 100), initial: '40' },
     ROON_DISPLAY_NAME:  { parse: text(60), restart: true },
     ROON_DISPLAY_LINE2: { parse: text(60), restart: true },
     STREAM_HOST:        { parse: hostname, restart: true },
 };
 
 export function currentSettings(env) {
-    return Object.fromEntries(Object.keys(FIELDS).map(key => [key, env[key] ?? '']));
+    return Object.fromEntries(Object.keys(FIELDS).map(key => [key, env[key] || FIELDS[key].initial || '']));
 }
 
 // Returns the values as .env strings, and an error message per invalid key.
@@ -74,7 +90,9 @@ function shellQuote(value) {
 export function updateEnvText(content, values) {
     for (const [key, value] of Object.entries(values)) {
         const assignment = new RegExp(
-            `^([ \\t]*(?:export[ \\t]+)?${key}=)(?:'[^']*'|"(?:[^"\\\\]|\\\\[^])*"|\\\\[^]|[^\\s'"\\\\])*`, 'gm');
+            `^([ \\t]*(?:export[ \\t]+)?${key}=)(?:'[^']*'|"(?:[^"\\\\]|\\\\[^])*"|\\\\[^]|[^\\s'"\\\\])*` +
+            // Further words, up to a comment: a value with spaces that lacks its quotes.
+            '(?:[ \\t]+[^\\s#]\\S*)*', 'gm');
         let found = false;
         content = content.replace(assignment, (_, start) => {
             found = true;

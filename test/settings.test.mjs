@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { needsRestart, saveSettings, updateEnvText, validateSettings } from '../settings.mjs';
+import { parseDevices, parseInfo } from '../bluetooth.mjs';
+import { currentSettings, needsRestart, saveSettings, updateEnvText, validateSettings } from '../settings.mjs';
 import { parseGain } from '../web-ui.mjs';
 
 const example = new URL('../.env.example', import.meta.url);
@@ -46,6 +47,11 @@ test('missing keys are appended, commented-out keys are left alone', () => {
     assert.equal(updateEnvText('#VERBOSE=true\nA=1', { VERBOSE: 'false' }), "#VERBOSE=true\nA=1\nVERBOSE='false'\n");
 });
 
+test('a value with spaces that lacks its quotes is repaired', () => {
+    assert.equal(updateEnvText('ROON_DISPLAY_LINE2=Pro-Ject Debut Carbon    # optional\nVERBOSE=false\n', { ROON_DISPLAY_LINE2: 'Debut' }),
+        "ROON_DISPLAY_LINE2='Debut'    # optional\nVERBOSE=false\n");
+});
+
 test('the file mode is kept', (t) => {
     const file = tempEnv(t, 'VERBOSE=false\n');
     saveSettings(file, { VERBOSE: 'true' });
@@ -82,15 +88,35 @@ test('only settings read at startup need a restart', () => {
 });
 
 test('gain from amixer', () => {
-    assert.deepEqual(parseGain(`Simple mixer control 'PGA Gain Left',0
-  Capabilities: volume volume-joined
-  Playback channels: Mono
-  Capture channels: Mono
-  Limits: -24 - 80
+    // From a HiFiBerry DAC+ ADC Pro.
+    const list = `Simple mixer control 'PGA Gain Left',0
+  Capabilities: enum
+  Items: '-12.0dB' '-11.5dB' '0.0dB' '6.0dB'
+  Item0: '6.0dB'
+`;
+    assert.deepEqual(parseGain(list), { min: 0, max: 3, value: 3, labels: ['-12.0dB', '-11.5dB', '0.0dB', '6.0dB'] });
+    const number = `  Limits: -24 - 80
   Mono: 24 [46%] [12.00dB]
-`), { min: -24, max: 80, value: 24, db: 12 });
-    assert.deepEqual(parseGain(`  Limits: Capture 0 - 104
-  Front Left: Capture 48 [46%]
-`), { min: 0, max: 104, value: 48, db: null });
+`;
+    assert.deepEqual(parseGain(number), { min: -24, max: 80, value: 24 });
     assert.equal(parseGain(''), null);
+});
+
+test('output settings', () => {
+    assert.equal(currentSettings({}).OUTPUT, 'roon');
+    assert.equal(needsRestart(['OUTPUT', 'AIRPLAY_OUTPUT', 'BLUETOOTH_DEVICE', 'AIRPLAY_VOLUME']), false);
+    const valid = { OUTPUT: 'airplay', AIRPLAY_OUTPUT: '242606366019217', BLUETOOTH_DEVICE: '00:13:EF:A0:08:32', BLUETOOTH_VOLUME: '55' };
+    assert.deepEqual(validateSettings(valid), { values: valid, errors: {} });
+    for (const [key, value] of [['OUTPUT', 'hdmi'], ['AIRPLAY_OUTPUT', '1; id'], ['BLUETOOTH_DEVICE', '00:13:EF:A0:08:32,PROFILE=sco'], ['AIRPLAY_VOLUME', 101]]) {
+        assert.ok(validateSettings({ [key]: value }).errors[key], `${key}=${value}`);
+    }
+});
+
+test('bluetoothctl output', () => {
+    assert.deepEqual(parseDevices('Agent registered\nDevice 00:13:EF:A0:08:32 JBL Flip 5\nDevice AA:BB:CC:DD:EE:FF AA-BB-CC-DD-EE-FF\n'), [
+        { id: '00:13:EF:A0:08:32', name: 'JBL Flip 5' }, { id: 'AA:BB:CC:DD:EE:FF', name: 'AA-BB-CC-DD-EE-FF' },
+    ]);
+    assert.deepEqual(parseInfo('Device 00:13:EF:A0:08:32 (public)\n\tIcon: audio-headset\n\tPaired: yes\n\tConnected: no\n'),
+        { paired: true, connected: false, audio: true });
+    assert.equal(parseInfo('\tIcon: phone\n\tUUID: Audio Source (0000110a-0000-1000-8000-00805f9b34fb)\n').audio, false);
 });

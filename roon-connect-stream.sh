@@ -90,6 +90,7 @@ wait_for_next_check() {
 start_roon_helper() {
     export MONITOR_DEV THRESHOLD CHECK_INTERVAL SILENCE_TIMEOUT
     export STREAM_DEV STREAM_HOST HTTP_PORT ROON_EXTENSION_ID ROON_DISPLAY_NAME ROON_DISPLAY_LINE2 VERBOSE
+    export OUTPUT AIRPLAY_OUTPUT AIRPLAY_VOLUME BLUETOOTH_DEVICE BLUETOOTH_VOLUME
     # No subshell: $! must be node itself, or the USR1/USR2 signals miss it.
     node roon-stream-helper.mjs &
     ROON_HELPER_PID=$!
@@ -111,10 +112,11 @@ trap reload_config SIGHUP
 trap manual_start SIGUSR1
 
 log "=========================================="
-log "Platenspeler Roon Connect Auto-Stream"
+log "Platenspeler Auto-Stream"
 log "=========================================="
 log "Source: $STREAM_DEV"
 log "Monitor: $MONITOR_DEV (dsnoop)"
+log "Output: ${OUTPUT:-roon}"
 log "HTTP port: ${HTTP_PORT:-4567}"
 log "Roon extension: ${ROON_DISPLAY_NAME:-Platenspeler Auto-Stream}"
 log "Web interface: http://$(hostname)/"

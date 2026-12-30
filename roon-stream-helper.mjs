@@ -18,9 +18,15 @@ import RoonApiStatus from 'node-roon-api-status';
 import RoonApiAudioInput from 'node-roon-api-audioinput';
 import RoonApiTransport from 'node-roon-api-transport';
 import { keepNameRegistered } from './dhcp-name.mjs';
+import { createAirPlay } from './airplay.mjs';
+import { createBluetooth } from './bluetooth.mjs';
+import { currentSettings } from './settings.mjs';
 import { createWebUi } from './web-ui.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// Settings without a value in .env get their initial value.
+Object.assign(process.env, currentSettings(process.env));
 
 const HTTP_PORT = parseInt(process.env.HTTP_PORT || '4567', 10);
 const WEB_PORT = 80; // the web interface, so its address needs no port
@@ -35,7 +41,9 @@ const SUPERVISOR_PID = parseInt(process.env.SUPERVISOR_PID, 10) || null;
 
 const state = {
     core: null,
-    session: null,
+    session: null,          // Roon session
+    player: null,           // AirPlay or Bluetooth: { output, name, streaming, sink, abort, watch }
+    problem: '',            // why the player does not stream, for the web interface
     arecord: null,          // single long-running capture process
     ffmpegProcs: new Set(), // one ffmpeg per active HTTP connection
     zoneId: null,   // raw value from settings (may be zone_id or output_id)
@@ -155,8 +163,18 @@ function handleRequest(req, res) {
     }
 }
 
+// The outputs other than Roon. Roon fetches the stream itself; these get it on stdin of a command.
+const players = {
+    airplay: createAirPlay(process.env),
+    bluetooth: createBluetooth(process.env),
+};
+
+const usesRoon = () => !Object.hasOwn(players, process.env.OUTPUT);
+
 const webUi = createWebUi({
     env: process.env,
+    ...players,
+    onChange: onSettingsChanged,
     streamHost: STREAM_HOST,
     artwork: {
         info: () => ({ custom: fs.existsSync(CUSTOM_ARTWORK_PATH), version: artworkVersion() }),
@@ -178,8 +196,11 @@ const webUi = createWebUi({
         zones: state.zones.filter(z => z.outputs?.length).map(z => ({ id: z.outputs[0].output_id, name: z.display_name })),
         zone: state.zones.find(z => z.zone_id === resolveZoneId(state.zoneId))?.outputs?.[0]?.output_id ?? null,
         hasZone: !!state.zoneId,
+        output: usesRoon() ? 'roon' : process.env.OUTPUT,
+        speaker: state.player?.name ?? '',
+        problem: state.problem,
         wanted: state.shouldStream,
-        streaming: !!state.session?.session_id,
+        streaming: !!state.session?.session_id || !!state.player?.streaming,
         stoppedByUser: state.stoppedByUser,
     }),
     setZone(outputId) {
@@ -251,6 +272,8 @@ function startAudio() {
         if (state.session) {
             state.session.end_session(() => {});
             onSessionLost('capture stopped');
+        } else if (state.player) {
+            onPlayerLost('The sound card stopped recording.');
         }
     });
 }
@@ -275,7 +298,107 @@ function onSessionLost(reason) {
     }
 }
 
+// AirPlay and Bluetooth. Starting and stopping take seconds, so they are queued: a new player
+// only starts when the previous one has stopped.
+let playerWork = Promise.resolve();
+const MAX_SINK_BACKLOG = 44100 * 4; // bytes; 1 second
+
+function startPlayer(output) {
+    if (state.player) { log('Player already active'); return; }
+    const player = { output, name: '', streaming: false, sink: null, abort: new AbortController(), watch: null };
+    state.player = player;
+    const isCurrent = () => state.player === player;
+
+    playerWork = playerWork.then(async () => {
+        if (!isCurrent()) return;
+        try {
+            if (!process.env[players[output].targetKey]) throw new Error('No speaker chosen yet.');
+            const { name, command } = await players[output].start(player.abort.signal);
+            if (!isCurrent()) return;
+
+            startAudio();
+            const source = state.arecord;
+            const sink = spawn(...command);
+            const onData = (chunk) => {
+                // A speaker that falls behind skips audio; it must not lag more and more.
+                if (sink.stdin.writable && sink.stdin.writableLength < MAX_SINK_BACKLOG) sink.stdin.write(chunk);
+            };
+            source.stdout.on('data', onData);
+            sink.stdin.on('error', () => {});
+            sink.stderr.on('data', (d) => log(`${command[0]}: ${d.toString().trim()}`));
+            sink.on('error', (err) => log(`${command[0]} failed: ${err.message}`));
+            sink.on('close', () => {
+                source.stdout.removeListener('data', onData);
+                if (isCurrent()) onPlayerLost(`The connection to ${name} was lost.`);
+            });
+            Object.assign(player, { name, sink, streaming: true });
+            state.problem = '';
+            log(`Streaming to ${name} (${output})`);
+
+            if (players[output].isPlaying) player.watch = setInterval(async () => {
+                try {
+                    if (await players[output].isPlaying() || !isCurrent()) return;
+                    log('Stopped at the speaker — waiting for next silence/audio cycle');
+                    stopStreaming();
+                    state.stoppedByUser = true;
+                } catch (err) {
+                    if (isCurrent()) onPlayerLost(err.message);
+                }
+            }, 5000);
+        } catch (err) {
+            if (isCurrent()) onPlayerLost(err.message);
+        }
+    });
+}
+
+function stopPlayer() {
+    const player = state.player;
+    if (!player) return;
+    state.player = null;
+    clearInterval(player.watch);
+    player.abort.abort();
+    player.sink?.kill('SIGTERM');
+    stopAudio();
+    playerWork = playerWork.then(() => players[player.output].stop())
+        .catch(err => log(`Stopping ${player.output}: ${err.message}`));
+}
+
+// Like onSessionLost: clean up and, while the record still plays, try again in 5s.
+function onPlayerLost(problem) {
+    if (problem !== state.problem) log(`${problem} Trying again every 5s.`);
+    stopPlayer();
+    state.problem = problem;
+    clearTimeout(state.retryTimer);
+    if (state.shouldStream) state.retryTimer = setTimeout(startSession, 5000);
+}
+
+function onSettingsChanged(keys) {
+    const player = players[process.env.OUTPUT];
+    if (keys.includes('OUTPUT') || (player && keys.includes(player.targetKey))) {
+        log(`Output: ${process.env.OUTPUT}`);
+        state.problem = '';
+        restartStream();
+    } else if (player && keys.includes(player.volumeKey) && state.player?.streaming) {
+        player.setVolume(process.env[player.volumeKey]).catch(err => log(`Setting the volume failed: ${err.message}`));
+    }
+}
+
+// Moves a running stream to the output, speaker or zone that is set now, or starts one that
+// was waiting for it.
+function restartStream() {
+    if (!state.shouldStream) return;
+    clearTimeout(state.retryTimer);
+    state.pendingStart = false;
+    stopSession();
+    startSession();
+}
+
 function startSession() {
+    if (usesRoon()) startRoonSession();
+    else startPlayer(process.env.OUTPUT);
+}
+
+function startRoonSession() {
     if (!state.core || !state.zoneId) {
         log(`Start requested but not ready (core=${!!state.core}, zone=${!!state.zoneId}) — will start once paired`);
         state.pendingStart = true;
@@ -350,21 +473,27 @@ function stopSession() {
         state.session.end_session(() => {});
         state.session = null;
     }
+    stopPlayer();
     stopAudio();
 }
 
 function stopStreaming() {
     state.shouldStream = false;
+    state.problem = '';
     state.stoppedByUser = false;
     state.pendingStart = false;
     clearTimeout(state.retryTimer);
     stopSession();
 }
 
-function shutdown(reason) {
+async function shutdown(reason) {
     log(reason);
+    state.shouldStream = false;
+    clearTimeout(state.retryTimer);
     stopSession();
     server.close();
+    // Give OwnTone or the Bluetooth speaker the time to stop.
+    await Promise.race([playerWork, new Promise(resolve => setTimeout(resolve, 3000))]);
     process.exit(0);
 }
 
@@ -376,13 +505,7 @@ function setZone(values) {
     log(`Zone object: ${JSON.stringify(z)}`);
     state.zoneId = z?.zone_id ?? z?.output_id ?? z;
     log(`Zone set: ${state.zoneId}`);
-    // Move a running stream along, or start one that was waiting for a zone.
-    if (state.shouldStream && resolveZoneId(state.zoneId) !== previous) {
-        clearTimeout(state.retryTimer);
-        state.pendingStart = false;
-        stopSession();
-        startSession();
-    }
+    if (usesRoon() && resolveZoneId(state.zoneId) !== previous) restartStream();
 }
 
 process.on('SIGUSR1', () => { log('SIGUSR1 → start'); state.shouldStream = true; state.stoppedByUser = false; startSession(); });
@@ -436,6 +559,7 @@ const roon = new RoonApi({
         log(`Unpaired from: ${core.display_name}`);
         state.core = null;
         state.zones = [];
+        if (!usesRoon()) return; // the stream does not depend on Roon
         state.session = null;
         stopAudio();
         clearTimeout(state.retryTimer);

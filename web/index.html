@@ -104,6 +104,15 @@ input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; backgroun
 input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: var(--thumb); height: var(--thumb); margin-top: -12px; border: 0; border-radius: 50%; background: var(--text); }
 input[type=range]::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 0; border-radius: 50%; background: var(--text); }
 
+/* Output choice: three radio buttons that look like one control. */
+.choice { display: grid; grid-template-columns: repeat(3, 1fr); margin: 12px 0 0; padding: 0; border: 1px solid var(--control); border-radius: 10px; background: var(--surface); }
+.choice label { position: relative; display: flex; align-items: center; justify-content: center; min-height: 46px; border-radius: 9px; font-weight: 550; cursor: pointer; touch-action: manipulation; }
+.choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.choice label:has(:checked) { background: var(--text); color: var(--bg); }
+.choice label:has(:focus-visible) { outline: 3px solid var(--live); outline-offset: 2px; }
+.found { list-style: none; margin: 12px 0 0; padding: 0; }
+.found li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+
 .artwork { width: 88px; height: 88px; object-fit: cover; border-radius: 6px; background: var(--track); flex: none; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
@@ -136,6 +145,55 @@ pre {
     </section>
 
     <form id="form" novalidate>
+        <section>
+            <h2 id="output-title">Output</h2>
+            <div class="choice" role="radiogroup" aria-labelledby="output-title">
+                <label><input type="radio" name="output" value="roon"> Roon</label>
+                <label><input type="radio" name="output" value="airplay"> AirPlay</label>
+                <label><input type="radio" name="output" value="bluetooth"> Bluetooth</label>
+            </div>
+
+            <div id="panel-roon" hidden>
+                <div class="field">
+                    <label for="zone">Zone</label>
+                    <select id="zone" disabled></select>
+                </div>
+            </div>
+
+            <div id="panel-airplay" hidden>
+                <div class="field">
+                    <label for="airplay-device">Speaker</label>
+                    <select id="airplay-device" disabled></select>
+                    <p class="hint" id="airplay-code" hidden>This speaker asks for a code. Enter it once on the <a id="owntone" target="_blank" rel="noopener">OwnTone page</a>, under Settings, Remotes &amp; Outputs.</p>
+                    <p class="error" id="airplay-error" hidden></p>
+                </div>
+                <div class="field">
+                    <div class="row between"><label for="airplay-volume" class="label">Volume</label><output id="airplay-volume-value" for="airplay-volume"></output></div>
+                    <input type="range" id="airplay-volume" min="0" max="100" step="1">
+                </div>
+            </div>
+
+            <div id="panel-bluetooth" hidden>
+                <div class="field">
+                    <label for="bluetooth-device">Speaker</label>
+                    <select id="bluetooth-device" disabled></select>
+                    <p class="error" id="bluetooth-error" hidden></p>
+                </div>
+                <div class="field">
+                    <div class="row between"><label for="bluetooth-volume" class="label">Volume</label><output id="bluetooth-volume-value" for="bluetooth-volume"></output></div>
+                    <input type="range" id="bluetooth-volume" min="0" max="100" step="1">
+                </div>
+                <div class="field">
+                    <div class="row">
+                        <button type="button" id="scan">Search for speakers</button>
+                        <button type="button" id="forget" hidden>Forget speaker</button>
+                    </div>
+                    <p class="hint" id="scan-text" role="status">To add a speaker, put it in pairing mode first.</p>
+                    <ul class="found" id="found"></ul>
+                </div>
+            </div>
+        </section>
+
         <section id="meter">
             <h2>Level</h2>
             <p class="level" id="level">–</p>
@@ -163,12 +221,8 @@ pre {
             <p class="hint" id="gain-hint">Applies at once. Lower it if loud passages distort. Check the threshold again after a change.</p>
         </section>
 
-        <section>
-            <h2>Roon</h2>
-            <div class="field">
-                <label for="zone">Zone</label>
-                <select id="zone" disabled></select>
-            </div>
+        <section id="roon-section">
+            <h2>Shown in Roon</h2>
             <div class="field">
                 <label for="ROON_DISPLAY_NAME">Name</label>
                 <input type="text" id="ROON_DISPLAY_NAME" name="ROON_DISPLAY_NAME" maxlength="60" placeholder="Record player" autocomplete="off">
@@ -251,6 +305,7 @@ const RESTART_KEYS = ['ROON_DISPLAY_NAME', 'ROON_DISPLAY_LINE2', 'STREAM_HOST'];
 let saved = null;   // form values as last loaded from the server
 let status = null;  // last status event, null while disconnected
 let level = null;
+let gainLabels; // texts for the gain values, when the sound card has them
 let busy = false;   // saving
 let notice = '';    // message in the dock
 let noticeTimer;
@@ -318,6 +373,7 @@ function showSettings(settings) {
     const editing = changedKeys();
     saved = toFormValues(settings);
     for (const key of KEYS) if (!editing.includes(key)) write(key, saved[key]);
+    for (const speaker of Object.values(speakers)) speaker.show();
     renderLevel();
     renderDock();
 }
@@ -343,7 +399,16 @@ function showGain(gain) {
     $('gain').min = gain.min;
     $('gain').max = gain.max;
     $('gain').value = gain.value;
-    $('gain-value').textContent = formatNumber(gain.value) + (gain.db === null ? '' : ` (${formatDb(gain.db)})`);
+    gainLabels = gain.labels;
+    renderGain();
+}
+
+function renderGain() {
+    const value = $('gain').value;
+    // "12.0dB" from the sound card.
+    const label = gainLabels ? formatNumber(gainLabels[value]).replace('dB', ' dB') : formatNumber(value);
+    $('gain-value').textContent = label;
+    $('gain').setAttribute('aria-valuetext', label);
 }
 
 function showArtwork({ custom, version }) {
@@ -357,6 +422,7 @@ async function load() {
         showSettings(data.settings);
         showGain(data.gain);
         showArtwork(data.artwork);
+        speakers[status?.output]?.load();
     } catch (err) {
         setNotice(err.message, 6);
     }
@@ -401,6 +467,12 @@ $('discard').addEventListener('click', () => {
 
 function describe(s) {
     if (!s) return ['No connection', 'Trying to reach the record player…'];
+    if (s.output !== 'roon') {
+        if (s.streaming) return ['Streaming', `To ${s.speaker}`];
+        if (s.wanted) return s.problem ? ['Not streaming yet', s.problem] : ['Connecting…', 'To the speaker'];
+        if (s.stoppedByUser) return ['Stopped', 'After a silence, the next record starts the stream again.'];
+        return ['Listening', 'The stream starts when a record plays.'];
+    }
     if (!s.core) return ['Waiting for Roon', 'In Roon, open Settings → Extensions and enable the extension.'];
     const zone = s.zones.find(z => z.id === s.zone)?.name;
     if (s.streaming) return ['Streaming', zone ? `To ${zone}` : ''];
@@ -422,23 +494,11 @@ function renderStatus() {
     setText($('state'), title);
     setText($('detail'), detail);
     $('toggle').textContent = status?.wanted ? 'Stop' : 'Start';
-    $('toggle').disabled = !status || (!status.core && !status.wanted);
+    $('toggle').disabled = !status || (status.output === 'roon' && !status.core && !status.wanted);
+    renderOutput();
 
-    const zones = status?.zones ?? [];
-    const options = zones.map(z => new Option(z.name, z.id, false, z.id === status.zone));
-    if (!status?.zone) {
-        const text = !status?.core ? 'Not connected to Roon' : status.hasZone ? 'Saved zone is not available' : 'Choose a zone';
-        const placeholder = new Option(text, '', true, true);
-        placeholder.disabled = true;
-        options.unshift(placeholder);
-    }
-    const key = JSON.stringify(options.map(o => [o.text, o.value, o.selected]));
-    // Rebuilding closes an open list on some phones: only do it when something changed.
-    if ($('zone').dataset.key !== key) {
-        $('zone').replaceChildren(...options);
-        $('zone').dataset.key = key;
-    }
-    $('zone').disabled = !zones.length;
+    setOptions($('zone'), status?.zones ?? [], status?.zone,
+        !status?.core ? 'Not connected to Roon' : status.hasZone ? 'Saved zone is not available' : 'Choose a zone');
     renderDock();
 }
 
@@ -455,9 +515,147 @@ $('zone').addEventListener('change', async (event) => {
     try { await api('POST', '/api/zone', { id: $('zone').value }); }
     catch (err) {
         setNotice(err.message, 6);
-        $('zone').dataset.key = '';
         renderStatus();
     }
+});
+
+// ── Output ──
+
+function setOptions(select, options, value, placeholder) {
+    const items = options.map(o => new Option(o.name, o.id, false, o.id === value));
+    if (!options.some(o => o.id === value)) {
+        const item = new Option(placeholder, '', true, true);
+        item.disabled = true;
+        items.unshift(item);
+    }
+    // Rebuilding closes an open list on some phones: only do it when something changed.
+    const key = JSON.stringify(items.map(o => [o.text, o.value, o.selected]));
+    if (select.dataset.key !== key || select.value !== (options.some(o => o.id === value) ? value : '')) {
+        select.replaceChildren(...items);
+        select.dataset.key = key;
+    }
+    select.disabled = !options.length;
+}
+
+function renderOutput() {
+    const output = status?.output;
+    if (!output) return;
+    for (const radio of document.querySelectorAll('[name=output]')) radio.checked = radio.value === output;
+    for (const name of ['roon', 'airplay', 'bluetooth']) {
+        const panel = $(`panel-${name}`);
+        if (panel.hidden === (name !== output)) continue;
+        panel.hidden = name !== output;
+        if (!panel.hidden) speakers[name]?.load();
+    }
+    $('roon-section').hidden = output !== 'roon';
+}
+
+// Output, speaker and volume apply at once, without the Save bar.
+async function change(key, value) {
+    try { showSettings((await api('POST', '/api/settings', { [key]: value })).settings); }
+    catch (err) { setNotice(err.message, 6); await load(); renderOutput(); }
+}
+
+for (const radio of document.querySelectorAll('[name=output]')) {
+    radio.addEventListener('input', (event) => event.stopPropagation());
+    radio.addEventListener('change', () => change('OUTPUT', radio.value));
+}
+
+// The speaker list and volume of AirPlay or Bluetooth.
+function speakerPanel(name, targetKey, volumeKey) {
+    const select = $(`${name}-device`), slider = $(`${name}-volume`), error = $(`${name}-error`);
+    let devices = [];
+    let sliding = false;
+
+    const panel = {
+        get devices() { return devices; },
+        show() {
+            if (!saved) return;
+            const target = saved[targetKey];
+            setOptions(select, devices, target,
+                target ? 'The chosen speaker is not available' : devices.length ? 'Choose a speaker' : 'No speakers found');
+            if (!sliding) slider.value = saved[volumeKey];
+            renderVolume();
+            panel.onShow?.(devices.find(d => d.id === target));
+        },
+        async load() {
+            try {
+                ({ devices } = await api('GET', `/api/${name}`));
+                error.hidden = true;
+            } catch (err) {
+                devices = [];
+                error.textContent = err.message;
+                error.hidden = false;
+            }
+            panel.show();
+        },
+    };
+
+    function renderVolume() {
+        $(`${name}-volume-value`).textContent = `${slider.value}%`;
+        slider.setAttribute('aria-valuetext', `${slider.value}%`);
+    }
+
+    select.addEventListener('input', (event) => event.stopPropagation());
+    select.addEventListener('change', () => change(targetKey, select.value));
+    slider.addEventListener('input', (event) => { event.stopPropagation(); sliding = true; renderVolume(); });
+    slider.addEventListener('change', async () => { await change(volumeKey, slider.value); sliding = false; });
+    return panel;
+}
+
+const speakers = {
+    airplay: speakerPanel('airplay', 'AIRPLAY_OUTPUT', 'AIRPLAY_VOLUME'),
+    bluetooth: speakerPanel('bluetooth', 'BLUETOOTH_DEVICE', 'BLUETOOTH_VOLUME'),
+};
+
+$('owntone').href = `http://${location.hostname}:3689/`;
+speakers.airplay.onShow = (speaker) => { $('airplay-code').hidden = !speaker?.needsCode; };
+speakers.bluetooth.onShow = (speaker) => { $('forget').hidden = !speaker; };
+
+// AirPlay speakers come and go by themselves.
+setInterval(() => { if (events && status?.output === 'airplay') speakers.airplay.load(); }, 10000);
+
+async function bluetoothTask(text, task) {
+    const buttons = [$('scan'), $('forget'), ...$('found').querySelectorAll('button')];
+    for (const button of buttons) button.disabled = true;
+    $('scan-text').textContent = text;
+    try { $('scan-text').textContent = await task(); }
+    catch (err) { $('scan-text').textContent = err.message; }
+    for (const button of buttons) button.disabled = false;
+}
+
+$('scan').addEventListener('click', () => bluetoothTask('Searching. This takes about 15 seconds.', async () => {
+    $('found').replaceChildren();
+    const { devices } = await api('POST', '/api/bluetooth/scan');
+    $('found').replaceChildren(...devices.map(device => {
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'Pair';
+        button.setAttribute('aria-label', `Pair ${device.name}`);
+        button.addEventListener('click', () => pair(device));
+        item.append(device.name, button);
+        return item;
+    }));
+    return devices.length ? 'Choose a speaker to pair.' : 'No new speakers found. Put the speaker in pairing mode and search again.';
+}));
+
+const pair = (device) => bluetoothTask(`Pairing with ${device.name}…`, async () => {
+    await api('POST', '/api/bluetooth/pair', { id: device.id });
+    $('found').replaceChildren();
+    await change('BLUETOOTH_DEVICE', device.id);
+    await speakers.bluetooth.load();
+    return `${device.name} is paired and chosen.`;
+});
+
+$('forget').addEventListener('click', () => {
+    const speaker = speakers.bluetooth.devices.find(d => d.id === saved.BLUETOOTH_DEVICE);
+    if (!speaker || !confirm(`Forget ${speaker.name}? You have to pair it again to use it.`)) return;
+    bluetoothTask(`Removing ${speaker.name}…`, async () => {
+        await api('POST', '/api/bluetooth/forget', { id: speaker.id });
+        await speakers.bluetooth.load();
+        return `${speaker.name} is removed.`;
+    });
 });
 
 // ── Level ──
@@ -511,7 +709,7 @@ setInterval(() => {
 
 $('gain').addEventListener('input', (event) => {
     event.stopPropagation();
-    $('gain-value').textContent = formatNumber($('gain').value);
+    renderGain();
 });
 
 $('gain').addEventListener('change', async () => {

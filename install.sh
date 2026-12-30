@@ -37,6 +37,38 @@ log "Installing packages..."
 apt-get update -q
 apt-get install -y alsa-utils sox ffmpeg bc curl git ca-certificates
 
+# ── AirPlay and Bluetooth ─────────────────────────────────────────────────────
+
+# Both are optional outputs: when an installation fails, streaming to Roon still works.
+if command -v owntone >/dev/null; then
+    log "OwnTone (AirPlay) already installed"
+else
+    log "Installing OwnTone (AirPlay)..."
+    # shellcheck source=/dev/null
+    CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+    OWNTONE_REPO=https://raw.githubusercontent.com/owntone/owntone-apt/refs/heads/master/repo/rpi
+    if apt-get install -y gnupg \
+        && curl -fsSL "$OWNTONE_REPO/owntone.gpg" | gpg --dearmor --yes -o /usr/share/keyrings/owntone-archive-keyring.gpg \
+        && curl -fsSL "$OWNTONE_REPO/owntone-$CODENAME.list" -o /etc/apt/sources.list.d/owntone.list \
+        && apt-get update -q && apt-get install -y owntone; then
+        mkdir -p /srv/music # OwnTone's default music directory
+        systemctl restart owntone
+    else
+        warn "OwnTone not installed — AirPlay is not available"
+    fi
+fi
+
+NEEDS_REBOOT=false
+log "Installing Bluetooth audio..."
+dpkg -s bluez-firmware >/dev/null 2>&1 || NEEDS_REBOOT=true # the chip loads it at boot
+if apt-get install -y bluez bluez-firmware bluez-alsa-utils libasound2-plugin-bluez; then
+    # Plays audio from phones on the Pi itself; only sending to a speaker is needed.
+    systemctl disable --now bluealsa-aplay 2>/dev/null || true
+else
+    NEEDS_REBOOT=false
+    warn "Bluetooth packages not installed — Bluetooth is not available"
+fi
+
 # ── Node.js ───────────────────────────────────────────────────────────────────
 
 NODE_MAJOR=0
@@ -69,14 +101,22 @@ cp "$SCRIPT_DIR/asound.conf" /etc/asound.conf
 
 # ── PGA gain (HiFiBerry ADC) ──────────────────────────────────────────────────
 
-if amixer -c 0 sget 'PGA Gain Left' >/dev/null 2>&1; then
-    echo -e "${CYAN}PGA Gain sets the ADC input level. 24 (= 12dB) suits most record players.${NC}"
-    PGA_GAIN="$(ask "PGA Gain value" 24)"
-    if amixer -c 0 set 'PGA Gain Left' "$PGA_GAIN" >/dev/null && amixer -c 0 set 'PGA Gain Right' "$PGA_GAIN" >/dev/null; then
+if PGA_INFO="$(amixer -c 0 sget 'PGA Gain Left' 2>/dev/null)"; then
+    # Depending on the driver the control is a list ('12.0dB') or a number (24 = 12dB).
+    PGA_CURRENT="$(sed -nE "s/^ *Item0: '(-?[0-9.]+)dB'/\1/p" <<< "$PGA_INFO")"
+    echo -e "${CYAN}PGA Gain sets the ADC input level. 12dB suits most record players.${NC}"
+    if [ -n "$PGA_CURRENT" ]; then
+        PGA_GAIN="$(ask "PGA Gain in dB, -12 to 40" "$PGA_CURRENT")"
+        # The list has one decimal: 12 is '12.0dB'.
+        [[ "$PGA_GAIN" =~ ^-?[0-9]+(\.[0-9])?$ ]] && PGA_GAIN="$(LC_ALL=C printf '%.1fdB' "$PGA_GAIN")"
+    else
+        PGA_GAIN="$(ask "PGA Gain value" 24)"
+    fi
+    if amixer -c 0 -- sset 'PGA Gain Left' "$PGA_GAIN" >/dev/null && amixer -c 0 -- sset 'PGA Gain Right' "$PGA_GAIN" >/dev/null; then
         alsactl store 2>/dev/null || true
         log "PGA Gain set to $PGA_GAIN and saved"
     else
-        warn "Could not set PGA Gain to '$PGA_GAIN' — set it later: amixer -c 0 set 'PGA Gain Left' 24"
+        warn "Could not set PGA Gain to '$PGA_GAIN' — set it on the settings page"
     fi
 else
     warn "No 'PGA Gain' control on card 0 — skipping (not a HiFiBerry ADC, or the card is not configured)"
@@ -158,4 +198,9 @@ echo "  logs:        journalctl -u auto-stream -f"
 echo ""
 echo "  Next: in Roon open Settings → Extensions, enable the extension"
 echo "  and choose the zone to stream to, there or on the settings page."
+echo "  Or choose an AirPlay or Bluetooth speaker on the settings page."
+if $NEEDS_REBOOT; then
+    echo ""
+    warn "Restart the Pi once (reboot) before you use Bluetooth"
+fi
 echo ""

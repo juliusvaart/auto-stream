@@ -1,12 +1,13 @@
 # Platenspeler Auto-Stream
 
-Detects audio from a record player via ALSA and streams it to Roon via the AudioInput API.
+Detects audio from a record player via ALSA and streams it to Roon (via the AudioInput API), to an
+AirPlay speaker or to a Bluetooth speaker.
 
 ## How it works
 
 1. `roon-connect-stream.sh` monitors the audio level on the ALSA monitor device
-2. When audio is detected above threshold it sends `SIGUSR1` to `roon-stream-helper.mjs`, which starts a Roon AudioInput session and begins streaming
-3. When silence persists for `SILENCE_TIMEOUT` seconds it sends `SIGUSR2` to stop the session
+2. When audio is detected above threshold it sends `SIGUSR1` to `roon-stream-helper.mjs`, which starts streaming to the chosen output: a Roon AudioInput session, AirPlay or Bluetooth
+3. When silence persists for `SILENCE_TIMEOUT` seconds it sends `SIGUSR2` to stop the stream
 
 ## Quick install
 
@@ -18,7 +19,8 @@ cd /root/auto-stream
 ./install.sh
 ```
 
-`install.sh` installs the packages, Node.js and the Node dependencies, copies
+`install.sh` installs the packages, OwnTone (AirPlay), Bluetooth audio, Node.js and the Node
+dependencies, copies
 `asound.conf` to `/etc/asound.conf` (an existing one is backed up), sets the HiFiBerry PGA
 gain, asks for the Pi's name on the network and for `STREAM_HOST`, creates `.env` from
 `.env.example` (in an existing `.env` only `STREAM_HOST` can change) and installs, enables and
@@ -34,7 +36,8 @@ Open `http://<address of the Pi>/` on a phone or computer to change the settings
 - status, and starting or stopping the stream by hand
 - live input level, the threshold, and measuring the noise floor
 - input gain (HiFiBerry PGA)
-- Roon zone, name, second line and artwork
+- output: Roon, AirPlay or Bluetooth, with the zone or the speaker and its volume
+- name, second line and artwork in Roon
 - silence timeout, check interval, `STREAM_HOST`, verbose logging, and the log
 
 Changes are saved in `.env`. A new name, second line or `STREAM_HOST` interrupts a running stream
@@ -51,11 +54,35 @@ and by the name in `STREAM_HOST`; other names are refused, so that other website
 `STREAM_DEV`, `MONITOR_DEV`, `HTTP_PORT` and `ROON_EXTENSION_ID` can only be changed in `.env`,
 followed by `systemctl restart auto-stream`.
 
+## Outputs
+
+One output is active at a time. Switching during playback moves the stream.
+
+**Roon** fetches the audio from this Pi. See the end of this README for enabling the extension.
+
+**AirPlay** goes through [OwnTone](https://owntone.github.io/owntone-server/), which must run on
+this Pi. The helper creates a pipe in `auto-stream/` in OwnTone's music directory and plays it on
+the chosen speaker. While a record plays, it takes over OwnTone's queue and speaker selection.
+A speaker that asks for a code (such as an Apple TV) must be verified once in OwnTone's own web
+interface, `http://<address of the Pi>:3689/`.
+
+**Bluetooth** uses BlueZ and [BlueALSA](https://github.com/arkq/bluez-alsa). Pair a speaker on the
+settings page. The Pi connects when a record starts and disconnects after the silence timeout, so
+other devices can use the speaker. After the first installation, restart the Pi once: the Bluetooth
+chip loads its firmware at boot.
+
+When a speaker is off or out of reach, the helper tries again every 5 seconds while the record plays.
+
 ## System packages
 
 ```bash
 # Audio capture and processing
 sudo apt install -y alsa-utils sox ffmpeg bc
+
+# Bluetooth output (optional; restart the Pi afterwards)
+sudo apt install -y bluez bluez-firmware bluez-alsa-utils libasound2-plugin-bluez
+
+# AirPlay output (optional): OwnTone, see https://github.com/owntone/owntone-apt
 
 # Node.js (v18+ required)
 curl -fsSL https://deb.nodesource.com/setup_20.x | sudo bash -
@@ -171,8 +198,10 @@ journalctl -u auto-stream -f
 ├── roon-connect-stream.sh    # Main shell loop (audio detection)
 ├── audio-level.sh            # Level measurement shared by the main loop and meter.sh
 ├── meter.sh                  # Live level meter to choose THRESHOLD
-├── roon-stream-helper.mjs    # Node.js Roon + HTTP stream server
+├── roon-stream-helper.mjs    # Node.js: the stream to the chosen output, and HTTP server
 ├── dhcp-name.mjs            # Keeps the Pi's name known to the router
+├── airplay.mjs               # AirPlay output (OwnTone)
+├── bluetooth.mjs             # Bluetooth output (BlueZ, BlueALSA)
 ├── web-ui.mjs                # Web interface: page, API, live level
 ├── settings.mjs              # Validates settings and writes .env
 ├── web/index.html            # The page itself

@@ -142,16 +142,18 @@ function createMeter(device, log) {
 
 const GAIN_CONTROLS = ['PGA Gain Left', 'PGA Gain Right'];
 
+// Depending on the driver the control is a list of values in dB, or a number. For a list, the
+// value is the position in it and labels holds its texts.
 export function parseGain(output) {
+    const items = output.match(/^\s*Items: (.+)$/m);
+    if (items) {
+        const labels = [...items[1].matchAll(/'([^']*)'/g)].map(m => m[1]);
+        const value = labels.indexOf(output.match(/^\s*Item0: '([^']*)'/m)?.[1]);
+        return value < 0 ? null : { min: 0, max: labels.length - 1, value, labels };
+    }
     const limits = output.match(/Limits:\s*(?:(?:Playback|Capture)\s+)*(-?\d+) - (-?\d+)/);
-    const value = output.match(/:\s*(?:(?:Playback|Capture)\s+)*(-?\d+) \[\d+%\](?: \[(-?[\d.]+)dB\])?/);
-    if (!limits || !value) return null;
-    return {
-        min: Number(limits[1]),
-        max: Number(limits[2]),
-        value: Number(value[1]),
-        db: value[2] === undefined ? null : Number(value[2]),
-    };
+    const value = output.match(/:\s*(?:(?:Playback|Capture)\s+)*(-?\d+) \[\d+%\]/);
+    return limits && value ? { min: Number(limits[1]), max: Number(limits[2]), value: Number(value[1]) } : null;
 }
 
 // null when the card has no such control.
@@ -166,14 +168,15 @@ async function setGain(value, log) {
     if (!Number.isInteger(value) || value < gain.min || value > gain.max) {
         throw new HttpError(400, `Input gain must be from ${gain.min} to ${gain.max}.`);
     }
+    const setting = gain.labels ? gain.labels[value] : String(value);
     try {
-        // "--": the value can be negative.
-        for (const control of GAIN_CONTROLS) await run('amixer', ['-c', '0', '--', 'sset', control, String(value)]);
+        // "--": the setting can be negative.
+        for (const control of GAIN_CONTROLS) await run('amixer', ['-c', '0', '--', 'sset', control, setting]);
     } catch (err) {
         log(`Setting input gain failed: ${err.message}`);
         throw new HttpError(500, 'The sound card did not accept this gain.');
     }
-    log(`Input gain set to ${value}`);
+    log(`Input gain set to ${setting}`);
     try { await run('alsactl', ['store']); }
     catch (err) {
         log(`alsactl store failed: ${err.message}`);
@@ -188,13 +191,16 @@ async function setGain(value, log) {
  * env          the settings in use; updated when they are saved
  * artwork      { info(), save(buffer), reset() }
  * getStatus    () => plain object for the page
+ * airplay      see airplay.mjs
+ * bluetooth    see bluetooth.mjs
+ * onChange     (keys) => void, after settings have changed
  * setZone      (outputId) => false when the zone does not exist
  * stopStream   () => void
  * reload       () => false when the supervising shell cannot be reached
  * requestStart () => false when the supervising shell cannot be reached
  * restart      () => void, ends this process; the shell starts it again
  */
-export function createWebUi({ env, streamHost, artwork, getStatus, setZone, stopStream, reload, requestStart, restart, log }) {
+export function createWebUi({ env, streamHost, artwork, airplay, bluetooth, getStatus, onChange, setZone, stopStream, reload, requestStart, restart, log }) {
     const meter = createMeter(env.MONITOR_DEV, log);
     const clients = new Set();
     let eventTimer = null;
@@ -238,7 +244,8 @@ export function createWebUi({ env, streamHost, artwork, getStatus, setZone, stop
     async function changeSettings(req, res) {
         const { values, errors } = validateSettings(await readJson(req));
         if (Object.keys(errors).length) throw new HttpError(400, 'Some settings are not valid.', errors);
-        const keys = Object.keys(values);
+        const before = currentSettings(env);
+        const keys = Object.keys(values).filter(key => values[key] !== before[key]);
         if (keys.length) {
             saveSettings(env.CONFIG_FILE, values);
             Object.assign(env, values);
@@ -248,6 +255,23 @@ export function createWebUi({ env, streamHost, artwork, getStatus, setZone, stop
         const applied = keys.length === 0 || reload();
         const restarting = applied && needsRestart(keys);
         sendJson(res, 200, { settings: currentSettings(env), applied, restarting }, restarting ? restart : undefined);
+        if (keys.length && !restarting) onChange(keys);
+    }
+
+    // Messages of the speaker modules are written for the user.
+    async function speakers(action) {
+        try { return await action(); }
+        catch (err) {
+            log(`Speakers: ${err.message}`);
+            throw new HttpError(503, err.message);
+        }
+    }
+
+    async function speakerId(req) {
+        const { id } = await readJson(req);
+        const { errors } = validateSettings({ BLUETOOTH_DEVICE: id });
+        if (errors.BLUETOOTH_DEVICE) throw new HttpError(400, errors.BLUETOOTH_DEVICE);
+        return id;
     }
 
     const routes = {
@@ -278,6 +302,25 @@ export function createWebUi({ env, streamHost, artwork, getStatus, setZone, stop
         'POST /api/zone': async (req, res) => {
             const { id } = await readJson(req);
             if (typeof id !== 'string' || !setZone(id)) throw new HttpError(409, 'Roon does not offer this zone right now.');
+            sendJson(res, 200, {});
+        },
+        'GET /api/airplay': async (req, res) => {
+            sendJson(res, 200, { devices: await speakers(() => airplay.devices()) });
+        },
+        'GET /api/bluetooth': async (req, res) => {
+            sendJson(res, 200, { devices: await speakers(() => bluetooth.devices()) });
+        },
+        'POST /api/bluetooth/scan': async (req, res) => {
+            sendJson(res, 200, { devices: await speakers(() => bluetooth.scan()) });
+        },
+        'POST /api/bluetooth/pair': async (req, res) => {
+            const id = await speakerId(req);
+            await speakers(() => bluetooth.pair(id));
+            sendJson(res, 200, {});
+        },
+        'POST /api/bluetooth/forget': async (req, res) => {
+            const id = await speakerId(req);
+            await speakers(() => bluetooth.forget(id));
             sendJson(res, 200, {});
         },
         'POST /api/gain': async (req, res) => {
