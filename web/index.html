@@ -55,6 +55,7 @@ section, details { border-top: 1px solid var(--line); padding: 24px 0; }
 .status { display: flex; align-items: center; justify-content: space-between; gap: 16px; border: 0; padding-top: 0; }
 .status > div { min-width: 0; }
 .muted { color: var(--muted); }
+a { color: var(--text); text-underline-offset: 2px; }
 #detail { margin-top: 4px; }
 .hint { color: var(--muted); font-size: 15px; margin-top: 6px; }
 .error { color: var(--error); font-size: 15px; margin-top: 6px; }
@@ -131,6 +132,21 @@ pre {
 .dock > div { max-width: 520px; margin: 0 auto; }
 .dock .row { margin-top: 10px; flex-wrap: nowrap; }
 .dock .row > * { flex: 1; }
+
+/* PC and tablet in landscape: the same sections in two columns. */
+@media (min-width: 900px) {
+    main { max-width: 1080px; padding-top: 40px; }
+    h1 { font-size: 34px; }
+    .status { padding-bottom: 28px; }
+    .status button { min-width: 120px; }
+    form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 72px; border-top: 1px solid var(--line); }
+    .column > :first-child, #roon-section[hidden] + section { border-top: 0; }
+    .level { font-size: 60px; }
+    .bar { height: 40px; }
+    .dock > div { display: flex; align-items: center; justify-content: space-between; gap: 24px; max-width: 1040px; min-height: 48px; }
+    .dock .row { margin-top: 0; }
+    .dock .row > * { min-width: 130px; }
+}
 @media (prefers-reduced-motion: reduce) { .fill { transition: none; } }
 </style>
 </head>
@@ -145,136 +161,140 @@ pre {
     </section>
 
     <form id="form" novalidate>
-        <section>
-            <h2 id="output-title">Output</h2>
-            <div class="choice" role="radiogroup" aria-labelledby="output-title">
-                <label><input type="radio" name="output" value="roon"> Roon</label>
-                <label><input type="radio" name="output" value="airplay"> AirPlay</label>
-                <label><input type="radio" name="output" value="bluetooth"> Bluetooth</label>
-            </div>
-
-            <div id="panel-roon" hidden>
-                <div class="field">
-                    <label for="zone">Zone</label>
-                    <select id="zone" disabled></select>
+        <div class="column">
+            <section>
+                <h2 id="output-title">Output</h2>
+                <div class="choice" role="radiogroup" aria-labelledby="output-title">
+                    <label><input type="radio" name="output" value="roon"> Roon</label>
+                    <label><input type="radio" name="output" value="airplay"> AirPlay</label>
+                    <label><input type="radio" name="output" value="bluetooth"> Bluetooth</label>
                 </div>
-            </div>
 
-            <div id="panel-airplay" hidden>
-                <div class="field">
-                    <label for="airplay-device">Speaker</label>
-                    <select id="airplay-device" disabled></select>
-                    <p class="hint" id="airplay-code" hidden>This speaker asks for a code. Enter it once on the <a id="owntone" target="_blank" rel="noopener">OwnTone page</a>, under Settings, Remotes &amp; Outputs.</p>
-                    <p class="error" id="airplay-error" hidden></p>
-                </div>
-                <div class="field">
-                    <div class="row between"><label for="airplay-volume" class="label">Volume</label><output id="airplay-volume-value" for="airplay-volume"></output></div>
-                    <input type="range" id="airplay-volume" min="0" max="100" step="1">
-                </div>
-            </div>
-
-            <div id="panel-bluetooth" hidden>
-                <div class="field">
-                    <label for="bluetooth-device">Speaker</label>
-                    <select id="bluetooth-device" disabled></select>
-                    <p class="error" id="bluetooth-error" hidden></p>
-                </div>
-                <div class="field">
-                    <div class="row between"><label for="bluetooth-volume" class="label">Volume</label><output id="bluetooth-volume-value" for="bluetooth-volume"></output></div>
-                    <input type="range" id="bluetooth-volume" min="0" max="100" step="1">
-                </div>
-                <div class="field">
-                    <div class="row">
-                        <button type="button" id="scan">Search for speakers</button>
-                        <button type="button" id="forget" hidden>Forget speaker</button>
-                    </div>
-                    <p class="hint" id="scan-text" role="status">To add a speaker, put it in pairing mode first.</p>
-                    <ul class="found" id="found"></ul>
-                </div>
-            </div>
-        </section>
-
-        <section id="meter">
-            <h2>Level</h2>
-            <p class="level" id="level">–</p>
-            <p class="muted" id="level-text">Waiting for the first measurement</p>
-            <div class="bar" aria-hidden="true"><div class="fill" id="fill"></div><div class="marker" id="marker"></div></div>
-            <input type="range" id="THRESHOLD" name="THRESHOLD" min="-80" max="0" step="1" aria-describedby="THRESHOLD-hint">
-            <div class="row between">
-                <label for="THRESHOLD" class="label">Threshold</label>
-                <output id="threshold-value" for="THRESHOLD"></output>
-            </div>
-            <p class="hint" id="THRESHOLD-hint">A louder level counts as music and starts the stream.</p>
-            <p class="error" id="THRESHOLD-error" hidden></p>
-            <div class="field">
-                <button type="button" id="measure">Measure silence</button>
-                <p class="hint" id="measure-text" role="status">Lift the needle and leave the turntable running. Measuring takes 10 seconds and suggests a threshold.</p>
-            </div>
-        </section>
-
-        <section id="gain-section" hidden>
-            <div class="row between">
-                <h2><label for="gain">Input gain</label></h2>
-                <output id="gain-value" for="gain"></output>
-            </div>
-            <input type="range" id="gain" step="1" aria-describedby="gain-hint">
-            <p class="hint" id="gain-hint">Applies at once. Lower it if loud passages distort. Check the threshold again after a change.</p>
-        </section>
-
-        <section id="roon-section">
-            <h2>Shown in Roon</h2>
-            <div class="field">
-                <label for="ROON_DISPLAY_NAME">Name</label>
-                <input type="text" id="ROON_DISPLAY_NAME" name="ROON_DISPLAY_NAME" maxlength="60" placeholder="Record player" autocomplete="off">
-                <p class="error" id="ROON_DISPLAY_NAME-error" hidden></p>
-            </div>
-            <div class="field">
-                <label for="ROON_DISPLAY_LINE2">Second line</label>
-                <input type="text" id="ROON_DISPLAY_LINE2" name="ROON_DISPLAY_LINE2" maxlength="60" placeholder="Streaming live" autocomplete="off">
-                <p class="error" id="ROON_DISPLAY_LINE2-error" hidden></p>
-            </div>
-            <div class="field">
-                <span class="label">Artwork</span>
-                <div class="row" style="margin-top: 6px">
-                    <img id="artwork" class="artwork" alt="Artwork shown in Roon">
-                    <div class="row">
-                        <input type="file" id="artwork-file" class="visually-hidden" accept="image/*">
-                        <label for="artwork-file" class="button">Choose photo</label>
-                        <button type="button" id="artwork-reset" hidden>Use default</button>
+                <div id="panel-roon" hidden>
+                    <div class="field">
+                        <label for="zone">Zone</label>
+                        <select id="zone" disabled></select>
                     </div>
                 </div>
-            </div>
-        </section>
 
-        <section>
-            <h2>Detection</h2>
-            <div class="field">
-                <label for="SILENCE_TIMEOUT">Stop after silence</label>
-                <div class="unit"><input type="number" inputmode="numeric" id="SILENCE_TIMEOUT" name="SILENCE_TIMEOUT" min="5" max="3600"> seconds</div>
-                <p class="hint">Long enough to turn the record over.</p>
-                <p class="error" id="SILENCE_TIMEOUT-error" hidden></p>
-            </div>
-            <div class="field">
-                <label for="CHECK_INTERVAL">Check the level every</label>
-                <div class="unit"><input type="number" inputmode="numeric" id="CHECK_INTERVAL" name="CHECK_INTERVAL" min="1" max="60"> seconds</div>
-                <p class="hint">Shorter starts the stream sooner.</p>
-                <p class="error" id="CHECK_INTERVAL-error" hidden></p>
-            </div>
-        </section>
+                <div id="panel-airplay" hidden>
+                    <div class="field">
+                        <label for="airplay-device">Speaker</label>
+                        <select id="airplay-device" disabled></select>
+                        <p class="hint" id="airplay-code" hidden>This speaker asks for a code. Enter it once on the <a id="owntone" target="_blank" rel="noopener">OwnTone page</a>, under Settings, Remotes &amp; Outputs.</p>
+                        <p class="error" id="airplay-error" hidden></p>
+                    </div>
+                    <div class="field">
+                        <div class="row between"><label for="airplay-volume" class="label">Volume</label><output id="airplay-volume-value" for="airplay-volume"></output></div>
+                        <input type="range" id="airplay-volume" min="0" max="100" step="1">
+                    </div>
+                </div>
 
-        <details id="advanced">
-            <summary>Advanced</summary>
-            <div class="field">
-                <label for="STREAM_HOST">Stream host name</label>
-                <input type="text" id="STREAM_HOST" name="STREAM_HOST" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" inputmode="url">
-                <p class="hint">Roon fetches the audio from this name. It must be a name that the Roon Core can resolve, not an IP address. Leave it empty to use the default .local name.</p>
-                <p class="error" id="STREAM_HOST-error" hidden></p>
-            </div>
-            <div class="field">
-                <label class="check"><input type="checkbox" id="VERBOSE" name="VERBOSE"> Log every level check</label>
-                <p class="error" id="VERBOSE-error" hidden></p>
-            </div>
-        </details>
+                <div id="panel-bluetooth" hidden>
+                    <div class="field">
+                        <label for="bluetooth-device">Speaker</label>
+                        <select id="bluetooth-device" disabled></select>
+                        <p class="error" id="bluetooth-error" hidden></p>
+                    </div>
+                    <div class="field">
+                        <div class="row between"><label for="bluetooth-volume" class="label">Volume</label><output id="bluetooth-volume-value" for="bluetooth-volume"></output></div>
+                        <input type="range" id="bluetooth-volume" min="0" max="100" step="1">
+                    </div>
+                    <div class="field">
+                        <div class="row">
+                            <button type="button" id="scan">Search for speakers</button>
+                            <button type="button" id="forget" hidden>Forget speaker</button>
+                        </div>
+                        <p class="hint" id="scan-text" role="status">To add a speaker, put it in pairing mode first.</p>
+                        <ul class="found" id="found"></ul>
+                    </div>
+                </div>
+            </section>
+
+            <section id="meter">
+                <h2>Level</h2>
+                <p class="level" id="level">–</p>
+                <p class="muted" id="level-text">Waiting for the first measurement</p>
+                <div class="bar" aria-hidden="true"><div class="fill" id="fill"></div><div class="marker" id="marker"></div></div>
+                <input type="range" id="THRESHOLD" name="THRESHOLD" min="-80" max="0" step="1" aria-describedby="THRESHOLD-hint">
+                <div class="row between">
+                    <label for="THRESHOLD" class="label">Threshold</label>
+                    <output id="threshold-value" for="THRESHOLD"></output>
+                </div>
+                <p class="hint" id="THRESHOLD-hint">A louder level counts as music and starts the stream.</p>
+                <p class="error" id="THRESHOLD-error" hidden></p>
+                <div class="field">
+                    <button type="button" id="measure">Measure silence</button>
+                    <p class="hint" id="measure-text" role="status">Lift the needle and leave the turntable running. Measuring takes 10 seconds and suggests a threshold.</p>
+                </div>
+            </section>
+
+            <section id="gain-section" hidden>
+                <div class="row between">
+                    <h2><label for="gain">Input gain</label></h2>
+                    <output id="gain-value" for="gain"></output>
+                </div>
+                <input type="range" id="gain" step="1" aria-describedby="gain-hint">
+                <p class="hint" id="gain-hint">Applies at once. Lower it if loud passages distort. Check the threshold again after a change.</p>
+            </section>
+
+        </div>
+        <div class="column">
+            <section id="roon-section">
+                <h2>Shown in Roon</h2>
+                <div class="field">
+                    <label for="ROON_DISPLAY_NAME">Name</label>
+                    <input type="text" id="ROON_DISPLAY_NAME" name="ROON_DISPLAY_NAME" maxlength="60" placeholder="Record player" autocomplete="off">
+                    <p class="error" id="ROON_DISPLAY_NAME-error" hidden></p>
+                </div>
+                <div class="field">
+                    <label for="ROON_DISPLAY_LINE2">Second line</label>
+                    <input type="text" id="ROON_DISPLAY_LINE2" name="ROON_DISPLAY_LINE2" maxlength="60" placeholder="Streaming live" autocomplete="off">
+                    <p class="error" id="ROON_DISPLAY_LINE2-error" hidden></p>
+                </div>
+                <div class="field">
+                    <span class="label">Artwork</span>
+                    <div class="row" style="margin-top: 6px">
+                        <img id="artwork" class="artwork" alt="Artwork shown in Roon">
+                        <div class="row">
+                            <input type="file" id="artwork-file" class="visually-hidden" accept="image/*">
+                            <label for="artwork-file" class="button">Choose photo</label>
+                            <button type="button" id="artwork-reset" hidden>Use default</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section>
+                <h2>Detection</h2>
+                <div class="field">
+                    <label for="SILENCE_TIMEOUT">Stop after silence</label>
+                    <div class="unit"><input type="number" inputmode="numeric" id="SILENCE_TIMEOUT" name="SILENCE_TIMEOUT" min="5" max="3600"> seconds</div>
+                    <p class="hint">Long enough to turn the record over.</p>
+                    <p class="error" id="SILENCE_TIMEOUT-error" hidden></p>
+                </div>
+                <div class="field">
+                    <label for="CHECK_INTERVAL">Check the level every</label>
+                    <div class="unit"><input type="number" inputmode="numeric" id="CHECK_INTERVAL" name="CHECK_INTERVAL" min="1" max="60"> seconds</div>
+                    <p class="hint">Shorter starts the stream sooner.</p>
+                    <p class="error" id="CHECK_INTERVAL-error" hidden></p>
+                </div>
+            </section>
+
+            <details id="advanced">
+                <summary>Advanced</summary>
+                <div class="field">
+                    <label for="STREAM_HOST">Stream host name</label>
+                    <input type="text" id="STREAM_HOST" name="STREAM_HOST" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" inputmode="url">
+                    <p class="hint">Roon fetches the audio from this name. It must be a name that the Roon Core can resolve, not an IP address. Leave it empty to use the default .local name.</p>
+                    <p class="error" id="STREAM_HOST-error" hidden></p>
+                </div>
+                <div class="field">
+                    <label class="check"><input type="checkbox" id="VERBOSE" name="VERBOSE"> Log every level check</label>
+                    <p class="error" id="VERBOSE-error" hidden></p>
+                </div>
+            </details>
+        </div>
     </form>
 
     <details id="log-section">
@@ -803,6 +823,8 @@ function connect() {
 }
 
 document.addEventListener('visibilitychange', () => document.hidden ? disconnect() : connect());
+// On a wide screen there is room to show them.
+$('advanced').open = matchMedia('(min-width: 900px)').matches;
 renderLevel();
 connect();
 </script>
