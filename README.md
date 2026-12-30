@@ -29,7 +29,7 @@ The sections below describe the same steps by hand.
 
 ## Web interface
 
-Open `http://<address of the Pi>:4567/` on a phone or computer to change the settings without SSH:
+Open `http://<address of the Pi>/` on a phone or computer to change the settings without SSH:
 
 - status, and starting or stopping the stream by hand
 - live input level, the threshold, and measuring the noise floor
@@ -41,8 +41,11 @@ Changes are saved in `.env`. A new name, second line or `STREAM_HOST` interrupts
 for a few seconds; the other settings do not. A stream that was stopped by hand starts again with
 the next record after a silence.
 
-There is no password: everyone on the local network can change these settings. Do not expose port
-4567 to the internet. The page opens by IP address, by the Pi's own host name (also with `.local`)
+The page is on port 80. When another web server on the Pi already uses that port, the stream still
+works and the page is only on `HTTP_PORT` (4567), where it is always available too.
+
+There is no password: everyone on the local network can change these settings. Do not expose
+port 80 or 4567 to the internet. The page opens by IP address, by the Pi's own host name (also with `.local`)
 and by the name in `STREAM_HOST`; other names are refused, so that other websites cannot reach it.
 
 `STREAM_DEV`, `MONITOR_DEV`, `HTTP_PORT` and `ROON_EXTENSION_ID` can only be changed in `.env`,

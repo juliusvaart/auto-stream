@@ -23,6 +23,7 @@ import { createWebUi } from './web-ui.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const HTTP_PORT = parseInt(process.env.HTTP_PORT || '4567', 10);
+const WEB_PORT = 80; // the web interface, so its address needs no port
 const STREAM_DEV = process.env.STREAM_DEV;
 const EXT_ID = process.env.ROON_EXTENSION_ID || 'com.recordplayer.autostream';
 const EXT_NAME = process.env.ROON_DISPLAY_NAME || 'Record player';
@@ -102,7 +103,7 @@ function resolveZoneId(id) {
 
 // Each HTTP connection gets its own fresh ffmpeg so Roon always receives a
 // complete FLAC header — required because Roon probes the URL before playback.
-const server = http.createServer((req, res) => {
+function handleRequest(req, res) {
     const pathname = req.url.split('?')[0];
     if (webUi.handle(req, res, pathname)) return;
     if (pathname === '/stream') {
@@ -152,7 +153,7 @@ const server = http.createServer((req, res) => {
     } else {
         res.writeHead(404).end();
     }
-});
+}
 
 const webUi = createWebUi({
     env: process.env,
@@ -201,7 +202,16 @@ const webUi = createWebUi({
     log,
 });
 
+const server = http.createServer(handleRequest);
 server.listen(HTTP_PORT, () => log(`Stream server on port ${HTTP_PORT}, Roon fetches ${streamUrl}`));
+
+if (HTTP_PORT !== WEB_PORT) {
+    const webServer = http.createServer(handleRequest);
+    // Another web server may use the port. That must not stop the stream.
+    webServer.on('error', (err) => log(`Web interface not on port ${WEB_PORT} (${err.code}), only on port ${HTTP_PORT}`));
+    webServer.listen(WEB_PORT, () => log(`Web interface on port ${WEB_PORT}`));
+}
+
 keepNameRegistered(STREAM_HOST, log);
 
 function signalSupervisor(signal) {
