@@ -17,6 +17,7 @@ import RoonApiSettings from 'node-roon-api-settings';
 import RoonApiStatus from 'node-roon-api-status';
 import RoonApiAudioInput from 'node-roon-api-audioinput';
 import RoonApiTransport from 'node-roon-api-transport';
+import { keepNameRegistered } from './dhcp-name.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -124,6 +125,7 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(HTTP_PORT, () => log(`Stream server on port ${HTTP_PORT}, Roon fetches ${streamUrl}`));
+keepNameRegistered(STREAM_HOST, log);
 
 function startAudio() {
     if (state.arecord) return;

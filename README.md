@@ -97,6 +97,14 @@ ROON_DISPLAY_NAME="Record player"
 VERBOSE=false
 ```
 
+### After a router restart
+
+Many routers forget local names such as `platenspeler.lan` when they restart, until the Pi
+renews its DHCP lease hours later. Roon then ends playback at once (`EndedNaturally`, without
+an `HTTP GET /stream` in the log). The helper checks the name every minute and renews the lease
+itself when the name is gone. This works when `STREAM_HOST` is the Pi's own host name plus the
+router's domain, and the router is also the DHCP and DNS server.
+
 ## Measuring the noise floor
 
 `meter.sh` shows the input level live, measured the same way as the main loop
@@ -139,6 +147,7 @@ journalctl -u auto-stream -f
 ├── audio-level.sh            # Level measurement shared by the main loop and meter.sh
 ├── meter.sh                  # Live level meter to choose THRESHOLD
 ├── roon-stream-helper.mjs    # Node.js Roon + HTTP stream server
+├── dhcp-name.mjs            # Keeps the Pi's name known to the router
 ├── platenspeler.png          # Artwork shown in Roon
 └── package.json
 ```
