@@ -189,6 +189,55 @@ View logs:
 journalctl -u auto-stream -f
 ```
 
+## Case
+
+A 3D-printed case for the Raspberry Pi 4 with the HiFiBerry DAC+ ADC Pro and a 40 mm fan. It has
+three parts: a base, a front panel and a lid.
+
+- [`case/case.3mf`](case/case.3mf): the three parts laid out for printing, for Bambu Studio or OrcaSlicer
+- [`case/case.step`](case/case.step): the CAD model, for changing the design
+
+### Printing
+
+Print in PETG, without supports. The three parts take about 95 cm³ of material in total if printed
+solid. The 3MF is set up for an Elegoo Centauri Carbon 2 with a 0.4 mm nozzle, 0.2 mm layers,
+6 walls and 20% infill. For another printer, select your own printer profile.
+
+### Parts
+
+| Qty | Part | Notes |
+|---|---|---|
+| 1 | Raspberry Pi 4 | Heatsink no higher than about 7 mm |
+| 1 | HiFiBerry DAC+ ADC Pro | |
+| 4 | M2.5 x 12 mm standoff, female thread | HiFiBerry supplies four |
+| 1 | Noctua NF-A4x20 5V | The 3-pin version |
+| 2 | Dupont wire | For 5V and GND |
+| 1 | microSD card | |
+| 1 | USB-C power supply for the Pi 4 | 5V, 3A |
+
+Screws:
+
+| Qty | Size | For |
+|---|---|---|
+| 8 | M3x10 | Lid (4) and front panel (4) |
+| 4 | M2.5x12 | From below, through the base and the Pi into the standoffs |
+| 4 | M2.5x6 | HiFiBerry onto the standoffs; check whether yours came with them |
+| 4 | Fan screw | Supplied with the fan |
+
+Tools: screwdrivers for M2.5 and M3, and a multimeter.
+
+### Assembly
+
+1. Screw the fan to the rear wall, with the airflow arrow pointing out of the case.
+2. Press the HiFiBerry onto the Pi with the standoffs in between, and fasten it with the M2.5x6 screws.
+3. Slide the boards into the base from the front, and fasten them from below with the M2.5x12 screws.
+4. Route the fan cable through the cut-out in the inner wall.
+5. Power the Pi and find 5V and GND with the multimeter. Unplug the power, then connect red to 5V
+   and black to GND. Insulate the yellow wire; it is not used.
+6. Screw on the front panel, then the lid. Turn the M3 screws in slowly: they cut their own thread
+   in the plastic.
+7. Insert the microSD card through the side, last of all.
+
 ## File layout
 
 ```
@@ -209,6 +258,7 @@ journalctl -u auto-stream -f
 ├── web/index.html            # The page itself
 ├── platenspeler.png          # Default artwork shown in Roon
 ├── artwork.custom            # Uploaded artwork (not in repo)
+├── case/                     # 3D-printed case: 3MF to print, STEP to edit
 ├── test/                     # Run with: npm test
 └── package.json
 ```
