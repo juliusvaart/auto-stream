@@ -3,6 +3,7 @@
   "version": "2.1.0",
   "type": "module",
   "private": true,
+  "license": "GPL-3.0-or-later",
   "scripts": {
     "test": "node --test"
   },

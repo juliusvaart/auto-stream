@@ -260,9 +260,19 @@ Tools: screwdrivers for M2.5 and M3, and a multimeter.
 ├── artwork.custom            # Uploaded artwork (not in repo)
 ├── case/                     # 3D-printed case: 3MF to print, STEP to edit
 ├── test/                     # Run with: npm test
+├── LICENSE                   # GNU GPL, version 3
 └── package.json
 ```
 
 ## Authorising the extension in Roon
 
 After starting the service, open Roon → **Settings → Extensions** and enable **Record player**. Then set the target zone in the extension settings.
+
+## License
+
+Copyright (C) 2026 Julius van der Vaart
+
+This project, including the case design, is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the Free Software Foundation,
+either version 3 of the License, or (at your option) any later version. It comes without any
+warranty. See [LICENSE](LICENSE) for the full text.
